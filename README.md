@@ -1,7 +1,7 @@
 
 # EMDLAB Finite Element Package
 
-### Electrical Machines Design Laboratory
+### Electrical Machines Design LABoratory
 
 ---
 
@@ -106,4 +106,4 @@ EMDLAB will then use Gmsh as the external mesh generator.
 
 ---
 
-**EMDLAB | Electrical Machines Design Laboratory**
+**EMDLAB | Electrical Machines Design LABoratory**
