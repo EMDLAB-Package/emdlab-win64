@@ -3495,6 +3495,29 @@ classdef emdlab_g2d_db < handle & emdlab_ui_console
         end
 
         % setting a max mesh length for specefied edges
+        function setEdgeMeshMaxLength(obj, eIDs, mLength)
+
+            for eID = eIDs
+
+                ei = obj.eid2ei(eID);
+
+                % get loop handle
+                eptr = obj.edges(ei).ptr;
+                eptr.setMaxLength(mLength);
+                switch class(eptr)
+                    case 'emdlab_g2d_segment'
+                        eptr.p0.meshSize = mLength;
+                        eptr.p1.meshSize = mLength;
+                    case 'emdlab_g2d_arc'
+                        eptr.p1.meshSize = mLength;
+                        eptr.p2.meshSize = mLength;
+                end
+
+            end
+
+        end
+
+        % setting a max mesh length for specefied edges
         function setEdgesMeshMaxLength(obj, mLength, varargin)
 
             eIDs = cell2mat(varargin);
@@ -3513,6 +3536,29 @@ classdef emdlab_g2d_db < handle & emdlab_ui_console
                     case 'emdlab_g2d_arc'
                         eptr.p1.meshSize = mLength;
                         eptr.p2.meshSize = mLength;
+                end
+
+            end
+
+        end
+
+        % setting a mesh L1 L2 length for specefied edges
+        function setEdgeMeshL1L2Length(obj, eIDs, L1, L2)
+
+            for eID = eIDs
+
+                ei = obj.eid2ei(eID);
+
+                % get loop handle
+                eptr = obj.edges(ei).ptr;
+                eptr.setL1L2(L1,L2);
+                switch class(eptr)
+                    case 'emdlab_g2d_segment'
+                        eptr.p0.meshSize = L1;
+                        eptr.p1.meshSize = L2;
+                    case 'emdlab_g2d_arc'
+                        eptr.p1.meshSize = L1;
+                        eptr.p2.meshSize = L2;
                 end
 
             end
