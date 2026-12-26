@@ -23,7 +23,7 @@ gv_Dsh = 28; % shaft diameter [mm]
 gv_dm = 3; % magnet depth [mm]
 gv_gap = 1; % airgap thickness [mm]
 gv_embrace = 0.89; % magnet embrace ratio -> lower than one
-gv_Hc = -922100; % magnet coercive force [A/m]
+gv_HcB = -922100; % magnet coercive force [A/m]
 
 % define geometry data base
 g = emdlab_g2d_db;
@@ -66,11 +66,11 @@ s.setDepth(gv_Lstk);
 
 % set magnetization
 for i = 1:2:gv_p
-    s.setMagnetization(['magnet',num2str(i)],gv_Hc,'r');
+    s.setMagnetization(['magnet',num2str(i)],gv_HcB,'r');
     m.setMeshZoneColor(['magnet',num2str(i)],0,125,223);
 end
 for i = 2:2:gv_p
-    s.setMagnetization(['magnet',num2str(i)],gv_Hc,'-r');
+    s.setMagnetization(['magnet',num2str(i)],gv_HcB,'-r');
     m.setMeshZoneColor(['magnet',num2str(i)],255,70,70);
 end
 

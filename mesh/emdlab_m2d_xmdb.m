@@ -864,6 +864,53 @@ classdef emdlab_m2d_xmdb < handle & emdlab_mdb_cp
             idx = find(dist < tol);
         end
 
+        function idx = getEdgeIndicesOnSegmentP0P1(obj, x0, y0, x1, y1, tol)
+    % getEdgeIndicesOnSegmentP0P1
+    % Returns indices of edges whose both endpoints lie
+    % on the finite line segment connecting P0 and P1
+    % within the specified geometrical tolerance.
+
+    % Handle default tolerance
+    if nargin < 6
+        tol = obj.gleps;
+    end
+
+    % Construct segment endpoints
+    p0 = [x0, y0];
+    p1 = [x1, y1];
+
+    % Segment direction and length
+    d = p1 - p0;
+    L = norm(d);
+
+    % Check segment validity
+    if L < eps
+        error('P0 and P1 are identical. Invalid segment definition.');
+    end
+
+    % Unit direction vector
+    u = d/L;
+
+    % Node coordinates relative to P0
+    rel = obj.nodes(:,1:2) - p0;
+
+    % Projection of nodes onto the segment direction
+    alpha = rel*u';
+
+    % Perpendicular distance from the line
+    dist = abs(rel(:,1)*u(2) - rel(:,2)*u(1));
+
+    % Identify nodes located on the finite segment
+    flag = (dist <= tol) & ...
+           (alpha >= -tol) & ...
+           (alpha <= L+tol);
+
+    % Identify edges whose both endpoints lie on the segment
+    idx = find(flag(obj.edges(:,1)) & ...
+               flag(obj.edges(:,2)));
+
+end
+
         function idx = getNodeIndicesOnLineP0U(obj, x0, y0, ux, uy, tol)
             % getNodeIndicesOnLineP0U
             % Returns node indices near the line passing through P0 = (x0,y0)

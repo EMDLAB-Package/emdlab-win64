@@ -16,7 +16,7 @@ gv_Ns = 48;
 gv_p = 8;
 gv_wst = 6.5;
 gv_dss = 30;
-gv_bs0 = 2.4;
+gv_bs0 = 2;
 gv_hs0 = 1;
 gv_tta = 40;
 gv_Dsh = 112;
@@ -36,7 +36,7 @@ emdlab_g2d_lib_tc3(g, gv_ISD, gv_OSD, gv_Ns, gv_wst, gv_dss, gv_bs0, gv_hs0, gv_
 emdlab_g2d_lib_rm_ipm5(g,gv_Dsh,gv_ISD-2*gv_gap,gv_p,gv_dm,gv_alpha_v,gv_wtrib,gv_wrrib,gv_bm0,'rotor','magnet','rap')
 
 % setting the wireframe mesh by mesh size function
-f_mesh = @(r) interp1([gv_Dsh/2,gv_ISD/2,gv_OSD/2], [6,gv_gap/2,6], r, 'linear','extrap');
+f_mesh = @(r) interp1([gv_Dsh/2,gv_ISD/2,gv_OSD/2], [6,gv_gap,6], r, 'linear','extrap');
 g.setMeshLengthByRadialFunction(f_mesh);
 
 % mesh generation

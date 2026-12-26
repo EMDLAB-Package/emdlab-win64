@@ -1,85 +1,510 @@
-% stator tooth & coil
+% EMDLAB: Electrical Machines Design Laboratory
+% Stator tooth and coil geometry template for outer-rotor machines
+%
+% This function creates a half-slot geometry with a constant slot width
+% and radially stacked rectangular conductors consisting of:
+%   1. Stator iron region
+%   2. Individual rectangular conductor regions
+%   3. Stator air pocket and conductor insulation region
+%
+% INPUTS:
+%   g       : EMDLAB geometry database
+%   ID      : Inner stator diameter
+%   OD      : Outer stator diameter
+%   Ns      : Number of stator slots
+%   Nc      : Number of rectangular conductors per slot
+%   wc      : Circumferential width of each conductor
+%   dc      : Radial thickness of each conductor
+%   bs0     : Slot opening width
+%   hs0     : Slot opening height along the slot centerline
+%   tta     : Tooth tip angle in degrees
+%   h0x     : Radial insulation thickness between adjacent conductors
+%             and at both ends of the conductor stack
+%   h0y     : Circumferential insulation thickness between the
+%             conductor and each slot side
+%   name1   : Name of stator iron face
+%   name2   : Base name of rectangular conductor faces
+%   name3   : Name of stator air pocket and insulation face
+%
+% GEOMETRICAL RELATIONS:
+%   Slot width = wc + 2*h0y
+%   Rectangular slot depth = Nc*dc + (Nc+1)*h0x
+%
+% The conductors are numbered from the slot bottom toward the
+% slot opening. For example, if name2 is 'sc' and Nc is 4, the
+% conductor faces are named 'sc1', 'sc2', 'sc3' and 'sc4'.
+%
+% The slot opening is located at the outer stator diameter.
+% All length parameters must have consistent units.
+% All geometry loops are created in the counterclockwise direction.
+%
+% EXAMPLE:
+%   g = emdlab_g2d_db;
+%   emdlab_g2d_lib_tc10(g,80,120,18,4,6,3,2,0.5,15,0.3,0.3,...
+%                       'stator','sc','sap');
+%
+% DEBUG:
+%   emdlab_g2d_lib_tc10
 
-function emdlab_g2d_lib_tc10(g, ID, OD, Ns, Nc, wc, dc, bs0, hs0, tta, h0x, h0y, name1, name2, name3)
+function emdlab_g2d_lib_tc10(g,ID,OD,Ns,Nc,wc,dc,bs0,hs0,tta,...
+                             h0x,h0y,name1,name2,name3)
 
-% input arguments check
-arguments
+%% Default arguments for debugging
 
-    g (1,1) emdlab_g2d_db
-    ID (1,1) double {mustBePositive}
-    OD (1,1) double {mustBePositive}
-    Ns (1,1) double {mustBePositive,mustBeInteger}
-    Nc (1,1) double {mustBePositive}
-    wc (1,1) double {mustBePositive}
-    dc (1,1) double {mustBePositive}
-    bs0 (1,1) double {mustBePositive}
-    hs0 (1,1) double {mustBePositive}
-    tta (1,1) double {mustBePositive}
-    h0x (1,1) double {mustBePositive}
-    h0y (1,1) double {mustBePositive}
-    name1 (1,:) char;
-    name2 (1,:) char;
-    name3 (1,:) char;
+debugMode = nargin == 0;
+
+if debugMode
+
+    g    = emdlab_g2d_db;
+    ID   = 80;
+    OD   = 120;
+    Ns   = 18;
+    Nc   = 4;
+    wc   = 6;
+    dc   = 3;
+    bs0  = 2;
+    hs0  = 0.5;
+    tta  = 15;
+    h0x  = 0.3;
+    h0y  = 0.3;
+
+    name1 = 'stator';
+    name2 = 'sc';
+    name3 = 'sap';
+
+elseif nargin ~= 15
+
+    error('EMDLAB:tc10:InvalidInputCount', ...
+        'The function requires either zero or fifteen arguments.');
 
 end
 
-gamma_so = 2*asin(bs0/OD);
+%% Input validation
+
+validateattributes(g,{'emdlab_g2d_db'},{'scalar'}, ...
+    mfilename,'g',1);
+
+% Common attributes for geometrical dimensions
+attrs = {'real','scalar','finite','positive'};
+
+validateattributes(ID,{'numeric'},attrs,mfilename,'ID',2);
+validateattributes(OD,{'numeric'},attrs,mfilename,'OD',3);
+
+validateattributes(Ns,{'numeric'}, ...
+    {'real','scalar','finite','integer','>=',2}, ...
+    mfilename,'Ns',4);
+
+validateattributes(Nc,{'numeric'}, ...
+    {'real','scalar','finite','integer','positive'}, ...
+    mfilename,'Nc',5);
+
+validateattributes(wc,{'numeric'},attrs,mfilename,'wc',6);
+validateattributes(dc,{'numeric'},attrs,mfilename,'dc',7);
+validateattributes(bs0,{'numeric'},attrs,mfilename,'bs0',8);
+validateattributes(hs0,{'numeric'},attrs,mfilename,'hs0',9);
+
+validateattributes(tta,{'numeric'}, ...
+    {'real','scalar','finite','>=',0,'<',90}, ...
+    mfilename,'tta',10);
+
+validateattributes(h0x,{'numeric'},attrs,mfilename,'h0x',11);
+validateattributes(h0y,{'numeric'},attrs,mfilename,'h0y',12);
+
+% Validate face names
+validateattributes(name1,{'char'}, ...
+    {'row','nonempty'},mfilename,'name1',13);
+
+validateattributes(name2,{'char'}, ...
+    {'row','nonempty'},mfilename,'name2',14);
+
+validateattributes(name3,{'char'}, ...
+    {'row','nonempty'},mfilename,'name3',15);
+
+% Check for empty or whitespace-only face names
+faceNames = {name1,name2,name3};
+
+if any(cellfun(@(s) isempty(strtrim(s)),faceNames))
+    error('EMDLAB:tc10:InvalidFaceName', ...
+        'Face names must not contain only whitespace.');
+end
+
+% Face names must be distinct
+if numel(unique(faceNames)) ~= 3
+    error('EMDLAB:tc10:DuplicateFaceNames', ...
+        'The three face names must be distinct.');
+end
+
+%% Convert numerical inputs to double precision
+
+ID  = double(ID);
+OD  = double(OD);
+Ns  = double(Ns);
+Nc  = double(Nc);
+wc  = double(wc);
+dc  = double(dc);
+bs0 = double(bs0);
+hs0 = double(hs0);
+tta = double(tta);
+h0x = double(h0x);
+h0y = double(h0y);
+
+%% Fundamental geometrical dimensions
+
+% Inner stator radius
+Ri = ID/2;
+
+% Outer stator radius
+Ro = OD/2;
+
+% Stator slot pitch angle
 alpha_s = 2*pi/Ns;
-tta = tta * pi/180;
-ws = wc + 2*h0y;
-ds = Nc*dc + (Nc+1)*h0x;
-ltmp = ws/2-bs0/2;
 
-x1 = (OD/2) * cos(gamma_so/2);
-y1 = (OD/2) * sin(gamma_so/2);
+% Half-slot pitch angle
+alpha_h = alpha_s/2;
 
+% Tooth tip angle in radians
+tta = deg2rad(tta);
 
-e1 = g.addSegmentByCoordinates(x1,y1,x1-hs0,y1);
-[e2,e2h] = g.extendSegmentBySegment(e1,-pi/2+tta,ltmp/cos(tta));
-e3 = g.extendSegmentBySegment(e2,pi/2-tta,ds);
-[e4, e4h] = g.extendSegmentBySegment(e3,pi/2,ws/2);
+% Total slot width including conductor insulation
+ws = wc+2*h0y;
 
-e5 = g.addSegmentByCoordinates(e4h.ptr.p1.x,e4h.ptr.p1.y,ID/2,0);
-e6 = g.extendSegmentByArc(e5,0,0,alpha_s/2);
-e7 = g.extendArcBySegment(e6,-pi/2,OD/2-ID/2);
-e8 = g.extendSegmentByArc(e7,0,0,-alpha_s/2+gamma_so/2);
+% Total rectangular slot depth including conductor insulation
+ds = Nc*dc+(Nc+1)*h0x;
 
-indexList = g.addSegmentByCoordinates(e4h.ptr.p1.x,0,e4h.ptr.p1.x+ h0x,0);
-xtmp = e4h.ptr.p1.x + h0x;
-for i = 1:Nc
-    s1Index = g.addSegmentByCoordinates(xtmp,0,xtmp+dc,0);
-    s2Index = g.addSegmentByCoordinates(xtmp+dc,0,xtmp+dc,wc/2);
-    s3Index = g.addSegmentByCoordinates(xtmp+dc,wc/2,xtmp,wc/2);
-    s4Index = g.addSegmentByCoordinates(xtmp,wc/2,xtmp,0);
-    ltmp = g.addLoop(s1Index,s2Index,s3Index,s4Index);
-    
-    g.addFace(name2+string(i),ltmp);
-    g.setFaceColor(name2+string(i),255,137,39);
-    if i<Nc
-    s5Index = g.addSegmentByCoordinates(xtmp+dc,0,xtmp+dc+h0x,0);
-    else
-        s5Index = g.addSegmentByCoordinates(xtmp+dc,0,OD/2,0);
-    end
-    indexList = [indexList,-s4Index,-s3Index,-s2Index,s5Index];
-    xtmp = xtmp + dc + h0x;
+% Half-slot width
+ys = ws/2;
+
+% Geometrical tolerance
+tol = max(g.gtol,100*eps(Ro));
+
+%% Basic geometry feasibility checks
+
+% Check stator diameters
+if Ro <= Ri
+    error('EMDLAB:tc10:InvalidDiameters', ...
+        'OD must be greater than ID.');
 end
 
+% Check minimum geometrical dimensions
+if min([Ri,wc/2,dc,bs0/2,hs0,h0x,h0y]) <= tol
+    error('EMDLAB:tc10:InvalidDimensions', ...
+        'Geometrical dimensions must exceed the geometrical tolerance.');
+end
+
+% Check rectangular slot depth
+if Ro-Ri-ds <= tol
+    error('EMDLAB:tc10:InvalidSlotDepth', ...
+        'Slot depth exceeds the available stator radial thickness.');
+end
+
+% Check slot opening width
+if (ws-bs0)/2 <= tol
+    error('EMDLAB:tc10:InvalidSlotOpeningWidth', ...
+        'Slot opening width must be smaller than the slot width.');
+end
+
+% Maximum available slot opening width
+bs0_max = 2*Ro*sin(alpha_h);
+
+if bs0 >= bs0_max
+    error('EMDLAB:tc10:InvalidSlotOpeningWidth', ...
+        'Slot opening width must be smaller than %.6g.',bs0_max);
+end
+
+%% Angular dimensions
+
+% Half of the slot opening angle
+theta1 = asin(bs0/(2*Ro));
+
+% Circumferential direction of the tooth centerline
+ut = [cos(alpha_h),sin(alpha_h)];
+
+%% Calculate geometrical points
+
+% Point at the outer stator radius on the slot opening boundary
+p1 = Ro*[cos(theta1),sin(theta1)];
+
+% Point at the slot opening root
+p2 = p1-[hs0,0];
+
+% Circumferential projection of the tooth tip surface
+dy = (ws-bs0)/2;
+
+% Radial projection of the tooth tip surface
+dx = dy*tan(tta);
+
+% Point at the intersection of tooth tip and slot side
+p3 = p2+[-dx,dy];
+
+% Point at the intersection of slot side and slot bottom
+p4 = p3-[ds,0];
+
+% Point at the slot bottom on the slot centerline
+p5 = [p4(1),0];
+
+% Point at the inner stator radius on the slot centerline
+p6 = [Ri,0];
+
+% Point at the inner stator radius on the tooth centerline
+p7 = Ri*ut;
+
+% Point at the outer stator radius on the tooth centerline
+p8 = Ro*ut;
+
+% Point at the outer stator radius on the slot centerline
+p9 = [Ro,0];
+
+%% Additional geometry feasibility checks
+
+% Check the calculated coordinates
+if any(~isfinite([p1,p2,p3,p4,p5,p6,p7,p8,p9]))
+    error('EMDLAB:tc10:InvalidCoordinates', ...
+        'The calculated geometrical coordinates must be finite.');
+end
+
+% Check stator yoke thickness
+hy = p5(1)-Ri;
+
+if hy <= tol
+    error('EMDLAB:tc10:InvalidYokeThickness', ...
+        'Insufficient stator yoke thickness.');
+end
+
+% Check radial position of the tooth tip
+R3 = hypot(p3(1),p3(2));
+
+if Ro-R3 <= tol
+    error('EMDLAB:tc10:InvalidToothTip', ...
+        'The tooth tip must be inside the outer stator radius.');
+end
+
+% Calculate minimum half-tooth width at the slot bottom
+wt_min = p4(1)*sin(alpha_h)-p4(2)*cos(alpha_h);
+
+if wt_min <= tol
+    error('EMDLAB:tc10:InvalidToothWidth', ...
+        'The specified slot width or depth produces an invalid tooth.');
+end
+
+% Check angular position of the slot bottom
+theta4 = atan2(p4(2),p4(1));
+
+if theta4 <= 0 || theta4 >= alpha_h
+    error('EMDLAB:tc10:InvalidSlotPosition', ...
+        'The slot bottom is outside the half-slot geometry.');
+end
+
+%% Calculate conductor coordinates
+
+% Radial coordinates of the inner sides of conductors
+xa = p5(1)+h0x+(0:Nc-1)*(dc+h0x);
+
+% Radial coordinates of the outer sides of conductors
+xb = xa+dc;
+
+% Half of the conductor width
+yc = wc/2;
+
+% Check radial insulation thickness at the slot bottom
+if xa(1)-p5(1) <= tol
+    error('EMDLAB:tc10:InvalidRadialInsulation', ...
+        'Insufficient insulation thickness at the slot bottom.');
+end
+
+% Check radial insulation thickness at the slot opening side
+if p3(1)-xb(end) <= tol
+    error('EMDLAB:tc10:InvalidRadialInsulation', ...
+        'Insufficient insulation thickness above the conductor stack.');
+end
+
+% Check circumferential insulation thickness
+if ys-yc <= tol
+    error('EMDLAB:tc10:InvalidCircumferentialInsulation', ...
+        'Insufficient insulation thickness along the slot side.');
+end
+
+% Check distances between adjacent conductors
+if Nc > 1
+
+    if any(xa(2:end)-xb(1:end-1) <= tol)
+        error('EMDLAB:tc10:OverlappingConductors', ...
+            'Adjacent conductors overlap or are too close.');
+    end
+
+end
+
+%% Generate conductor face names
+
+conductorNames = cell(1,Nc);
+
+for i = 1:Nc
+    conductorNames{i} = sprintf('%s%d',name2,i);
+end
+
+% Check conductor face names against iron and air pocket face names
+if any(ismember(conductorNames,{name1,name3}))
+    error('EMDLAB:tc10:DuplicateConductorNames', ...
+        'A conductor face name conflicts with another face name.');
+end
+
+%% Check distances between geometrical points
+
+% Assemble stator point coordinates
+P = [p1;
+     p2;
+     p3;
+     p4;
+     p5;
+     p6;
+     p7;
+     p8;
+     p9];
+
+% Check for coincident or nearly coincident points
+for i = 1:size(P,1)-1
+
+    distances = vecnorm(P(i+1:end,:)-P(i,:),2,2);
+
+    if any(distances <= tol)
+        error('EMDLAB:tc10:CoincidentPoints', ...
+            'The specified geometry contains nearly coincident points.');
+    end
+
+end
+
+%% Add points to EMDLAB geometry database
+
+% Origin used as the center of circular arcs
+o = g.addPoint(0,0);
+
+% Stator geometrical points
+p1 = g.addPoint(p1);
+p2 = g.addPoint(p2);
+p3 = g.addPoint(p3);
+p4 = g.addPoint(p4);
+p5 = g.addPoint(p5);
+p6 = g.addPoint(p6);
+p7 = g.addPoint(p7);
+p8 = g.addPoint(p8);
+p9 = g.addPoint(p9);
+
+%% Create stator geometry edges
+
+% Slot opening boundary
+e1 = g.addSegment(p1,p2);
+
+% Tooth tip boundary
+e2 = g.addSegment(p2,p3);
+
+% Slot side boundary
+e3 = g.addSegment(p3,p4);
+
+% Slot bottom boundary
+e4 = g.addSegment(p4,p5);
+
+% Stator yoke boundary on the slot centerline
+e5 = g.addSegment(p5,p6);
+
+% Inner stator circular boundary
+e6 = g.addArc(o,p6,p7,1);
+
+% Tooth centerline
+e7 = g.addSegment(p7,p8);
+
+% Outer stator circular boundary
+e8 = g.addArc(o,p8,p1,0);
+
+% Outer air pocket circular boundary
+e9 = g.addArc(o,p9,p1,1);
+
+%% Create stator iron loop
+
+% Counterclockwise stator iron boundary
 l1 = g.addLoop(-e8,-e7,-e6,-e5,-e4,-e3,-e2,-e1);
 
-e1tmp = g.addArcByCoordinates(0,0,OD/2,0,x1,y1,1);
-indexList = [indexList,e1tmp,e1,e2,e3,e4];
+%% Create rectangular conductor geometry
 
+% Preallocate conductor loop indices
+lc = zeros(1,Nc);
 
+% Preallocate air pocket boundary edge indices
+indexList = zeros(1,4*Nc+1);
 
-l2 = g.addLoop(indexList);
-% l3 = g.addLoop(e11,e1,e2,-e12,-e9);
-% 
-g.addFace(name1, l1);
-% g.addFace(name2, l2);
-g.addFace(name3, l2);
-% 
-g.setFaceColor(name1,200,200,200)
+% Starting point of the first insulation segment
+pPrevious = p5;
 
-g.setFaceColor(name3,0,255,255)
+for i = 1:Nc
+
+    % Add rectangular conductor points
+    pc1 = g.addPoint(xa(i),0);
+    pc2 = g.addPoint(xb(i),0);
+    pc3 = g.addPoint(xb(i),yc);
+    pc4 = g.addPoint(xa(i),yc);
+
+    % Create rectangular conductor boundary
+    ec1 = g.addSegment(pc1,pc2);
+    ec2 = g.addSegment(pc2,pc3);
+    ec3 = g.addSegment(pc3,pc4);
+    ec4 = g.addSegment(pc4,pc1);
+
+    % Create insulation segment on the slot centerline
+    ec5 = g.addSegment(pPrevious,pc1);
+
+    % Create counterclockwise conductor loop
+    lc(i) = g.addLoop(ec1,ec2,ec3,ec4);
+
+    % Update air pocket boundary
+    indexList(4*i-3:4*i) = [ec5,-ec4,-ec3,-ec2];
+
+    % Update starting point of the next insulation segment
+    pPrevious = pc2;
+
+end
+
+% Connect the last conductor to the outer stator radius
+indexList(end) = g.addSegment(pPrevious,p9);
+
+%% Create stator air pocket loop
+
+% The air pocket includes the slot opening, conductor insulation
+% and spaces between adjacent rectangular conductors.
+% Shared conductor edges are traversed in the reverse direction.
+
+l2 = g.addLoop(indexList,e9,e1,e2,e3,e4);
+
+%% Create geometry faces
+
+% Stator iron region
+g.addFace(name1,l1);
+
+% Individual rectangular conductor regions
+for i = 1:Nc
+    g.addFace(conductorNames{i},lc(i));
+end
+
+% Stator air pocket and insulation region
+g.addFace(name3,l2);
+
+%% Assign face colors
+
+% Stator iron: gray
+g.setFaceColor(name1,200,200,200);
+
+% Rectangular conductors: orange
+for i = 1:Nc
+    g.setFaceColor(conductorNames{i},255,137,39);
+end
+
+% Stator air pocket and insulation: cyan
+g.setFaceColor(name3,0,255,255);
+
+%% Visualization for debugging
+
+if debugMode
+
+    g.showSketch;
+    g.showFaces;
+
+end
 
 end

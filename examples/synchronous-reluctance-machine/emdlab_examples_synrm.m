@@ -52,7 +52,11 @@ m.setMaterial('sc','copper');
 m.aux_cmxjcrj('stator',gv_Ns)
 m.aux_cmxjcrj('sap',gv_Ns)
 m.aux_cmxjcrj('rotor',gv_p)
-m.aux_unify('fb')
+if gv_Nfb>1
+    m.aux_unify('fb');
+else
+    m.changeMeshZoneName('fb1','fb');
+end
 m.aux_cmxjcrj('fb',gv_p)
 m.aux_cmxjcr('sc',gv_Ns)
 
@@ -90,7 +94,9 @@ s.setCoilCurrent('phaseC', -gv_Iph*1.41/2);
 s.setAzBC(m.getfbn, 0);
 
 % run solver
-s.solve(100);
+s.solve(150);
 
 % visualize solution
-s.gui;
+m.showg;
+s.plotBmagF(12, 'rotor', 'stator');
+clim([0,1.8]);
