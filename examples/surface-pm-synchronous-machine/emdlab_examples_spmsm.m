@@ -57,7 +57,7 @@ m.aux_cmxjcr('sc',gv_Ns)
 m.aux_cmxjcr('magnet',gv_p)
 
 % generate air gap mesh
-m.aux_addCircularAirGap('ag',0,0,gv_ISD/2-gv_g,0,0,gv_ISD/2,2)
+m.aux_addCircularAirGap('ag',0,0,gv_ISD/2-gv_g,0,0,gv_ISD/2,4)
 
 % getting an instance of solver object
 s = emdlab_solvers_ms2d_tl3_ihnl(m);

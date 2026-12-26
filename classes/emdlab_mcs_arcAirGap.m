@@ -1,333 +1,291 @@
-% EMDLAB: Electrical Machines Design Laboratory
-% moving contacts
-% arc air gap: two concentric arcs: pure cylindrical motion
-
 classdef emdlab_mcs_arcAirGap < handle & emdlab_g2d_constants & matlab.mixin.SetGet
-    
-    properties (SetAccess = private)
-        
-        % mesh
-        m (1,1) emdlab_m2d_tmz = emdlab_m2d_tmz([], []);
+    % EMDLAB | Layered air gap between two concentric, equal-span arcs.
+    % ag = emdlab_mcs_arcAirGap(center,ips,ops,Nlayer,movingBoundary)
+    % Coordinates use one [x y] row per node. Angles are in radians.
+    % The unsampled opening must be the unique largest angular interval
+    % of each point set. Use the circular air-gap class for full rings.
+    %
+    % Full overlap uses the requested count. Partial overlap promotes an
+    % odd request to the next even count, with a shared mid-radius row.
+    % Realignment restores the request. Rotation is physical, without
+    % wrapping at one sector pitch. Disjoint or split overlaps are invalid.
+    % Rebuild the parent mesh and solver if the layer count changes.
+    % For fixed node counts across rotations, request an even count.
 
-        % inner points
-        ips (:,2) double;
-
-        % outer points
-        ops (:,2) double;
-
-        % inner point angles
-        ipas (:,1) double;
-
-        % outer point angles
-        opas (:,1) double;
-
-        % arc center
-        center (1,2) double;
-
-        % minimum mesh length
-        h0 (1,1) double;
-
-        % number of layers for mesh
-        Nlayer (1,1) double {mustBeInteger, mustBeNonnegative} = 2;
-
-        % inner circle radius
-        rin (1,1) double;
-
-        % outer circle radius
-        rout (1,1) double;
-
-        % number of inner points
-        Nips (1,1) double;
-
-        % number of outer points
-        Nops (1,1) double;
-
-        % arc angle
-        angle (1,1) double;
-
-        % moving boundary
-        movingBoundary = 'inner';
-        
+    properties (SetAccess=private)
+        m
+        ips (:,2) double
+        ops (:,2) double
+        ipas (:,1) double
+        opas (:,1) double
+        center (1,2) double
+        h0 (1,1) double
+        Nlayer (1,1) double = 2
+        requestedNlayer (1,1) double = 2
+        rin (1,1) double
+        rout (1,1) double
+        Nips (1,1) double
+        Nops (1,1) double
+        angle (1,1) double
+        movingBoundary = 'inner'
+        isFullOverlap (1,1) logical = true
+        relativeAngle (1,1) double = 0  % inner start minus outer start
+        overlapAngle (1,1) double = 0
+        imesh
+        omesh
     end
-    
+    properties (Dependent, SetAccess=private)
+        Nlayers
+        requestedNlayers
+    end
+    properties (Access=private)
+        segments
+        angleTol
+    end
+
     methods
-        
-        function obj = emdlab_mcs_arcAirGap(center, ips, ops, Nlayer, movingBoundary)
-            
-            if nargin < 5, movingBoundary = 'inner'; end
-            obj.center = center;
-            obj.ips = ips;
-            obj.ops = ops;
-            
-            obj.Nips = size(ips, 1);
-            obj.Nops = size(ops, 1);
-            
-            obj.rin = obj.get_rin;
-            obj.rout = obj.get_rout;
-            
-            obj.Nlayer = Nlayer;
-            obj.movingBoundary = movingBoundary;            
+        function obj = emdlab_mcs_arcAirGap(center,ips,ops,Nlayer,movingBoundary)
+            narginchk(3,5);
+            if nargin<4, Nlayer = 2; end
+            if nargin<5, movingBoundary = 'inner'; end
+            validateattributes(center,{'numeric'},{'real','finite','numel',2});
+            validateattributes(ips,{'numeric'},{'real','finite','2d','ncols',2});
+            validateattributes(ops,{'numeric'},{'real','finite','2d','ncols',2});
+            validateattributes(Nlayer,{'numeric'},{'scalar','real','finite','integer','positive'});
+            assert(size(ips,1)>=2 && size(ops,1)>=2,'Each arc needs at least two points.');
+            obj.center = reshape(double(center),1,2);
+            obj.ips = double(ips);
+            obj.ops = double(ops);
+            obj.Nips = size(ips,1);
+            obj.Nops = size(ops,1);
+            obj.requestedNlayer = double(Nlayer);
+            side = convertStringsToChars(movingBoundary);
+            assert(ischar(side) && isrow(side) && any(strcmpi(side,{'inner','outer'})), ...
+                'movingBoundary must be inner or outer.');
+            obj.movingBoundary = lower(side);
+            obj.rin = obj.get_rin();
+            obj.rout = obj.get_rout();
+            assert(obj.rin>obj.gleps && obj.rout-obj.rin>obj.gleps, ...
+                'The radii must satisfy 0 < rin < rout.');
+            obj.angleTol = max(obj.gaeps,obj.gleps/obj.rin);
+            obj.sortPoints();
+            obj.h0 = mean([vecnorm(diff(obj.ips),2,2);vecnorm(diff(obj.ops),2,2)]);
+            % Reserve the same node budget on each intermediate circle
+            % for all rotation angles, including the stepped middle row.
+            rm = (obj.rin+obj.rout)/2;
+            worstN = obj.requestedNlayer+mod(obj.requestedNlayer,2);
+            dr = (obj.rout-obj.rin)/worstN;
+            maxStep = min(obj.h0/rm,2*acos(1-0.45*dr/obj.rout));
+            assert(maxStep>0 && dr>obj.gleps,'Radial spacing is too small.');
+            obj.segments = max(3,ceil(obj.angle/maxStep)+2);
+            obj.updateMesh();
+        end
 
-            % chekers: inner points must be insode outer points
-            obj.sortPoints;
+        function n = get.Nlayers(obj)
+            n = obj.Nlayer;
+        end
+        function n = get.requestedNlayers(obj)
+            n = obj.requestedNlayer;
+        end
+        function r = get_rin(obj)
+            r = obj.radius(obj.ips);
+        end
+        function r = get_rout(obj)
+            r = obj.radius(obj.ops);
+        end
 
-            % evaluation of h0
-            l1 = sqrt(sum((obj.ips(1:end - 1, :) - obj.ips(2:end, :)).^2, 2));
-            l2 = sqrt(sum((obj.ops(1:end - 1, :) - obj.ops(2:end, :)).^2, 2));
-            obj.h0 = mean([l1; l2]);
-            obj.updateMesh;
-            
-        end
-        
-        function set.Nlayer(obj, newValue)
-            
-            if newValue < 2
-                throw(MException('', 'Number of layers must be higher than 2.'));
-            end
-            
-            obj.Nlayer = newValue;
-
-        end
-        
-        function y = get_rin(obj)
-            
-            % calculation of inner circle radius
-            tmp = [obj.ips(:, 1) - obj.center(1), obj.ips(:, 2) - obj.center(2)];
-            tmp = sqrt(sum(tmp.^2, 2));
-            y = mean(tmp);
-            
-            if sum(abs(tmp - y)) > obj.Nips * obj.gleps
-                error('Inner points do not form an arc.');
-            end
-            
-        end
-        
-        function y = get_rout(obj)
-            
-            % calculation of inner circle radius
-            tmp = [obj.ops(:, 1) - obj.center(1), obj.ops(:, 2) - obj.center(2)];
-            tmp = sqrt(sum(tmp.^2, 2));
-            y = mean(tmp);
-            
-            if sum(abs(tmp - y)) > obj.Nops * obj.gleps
-                error('Outer points do not form an arc.');
-            end
-            
-        end
-        
         function sortPoints(obj)
-            
-            % inner points
-            obj.ipas = atan_02pi([obj.ips(:, 1) - obj.center(1), obj.ips(:, 2) - obj.center(2)]);
-            [~, index] = emdlab_g2d_sortPointsCCW(obj.ips, obj.center);
-            obj.ips = obj.ips(index, :);
-            obj.ipas = obj.ipas(index, :);
-            % inner arc angle: as a default it assigned to arc angle
-            if obj.ipas(1) >= 0 && obj.ipas(1) < pi
-                obj.angle = obj.ipas(end) - obj.ipas(1);
-            else
-                obj.angle = 2 * pi - obj.ipas(1) + obj.ipas(end);
-            end
-            
-            % outer points
-            obj.opas = atan_02pi([obj.ops(:, 1) - obj.center(1), obj.ops(:, 2) - obj.center(2)]);
-            [~, index] = emdlab_g2d_sortPointsCCW(obj.ops, obj.center);
-            obj.ops = obj.ops(index, :);
-            obj.opas = obj.opas(index, :);
-            % outer arc angle
-            if obj.opas(1) >= 0 && obj.opas(1) < pi
-                tmp = obj.opas(end) - obj.opas(1);
-            else
-                tmp = 2 * pi - obj.opas(1) + obj.opas(end);
-            end
-            
-            % arc angles must be the same with a geometry tolerance
-            if abs(obj.angle - tmp) > obj.gaeps
-                error('Arc angles must be the same.');
-            end
-            
+            % Unwrap each arc from the first point after its largest gap.
+            [P,a] = obj.ordered(obj.ips);
+            [Q,b] = obj.ordered(obj.ops);
+            span = a(end)-a(1);
+            assert(abs(span-(b(end)-b(1)))<=obj.angleTol, ...
+                'Inner and outer arcs must subtend the same angle.');
+            obj.angle = span;
+            obj.ips = P;
+            obj.ops = Q;
+            obj.ipas = a;
+            obj.opas = b;
         end
-        
+
         function updateMesh(obj)
-            
-            % finding priority
-            outerProduct = det([obj.ops(1,:);obj.ips(1,:)])/obj.rin/obj.rout;
-            innerProduct = sum(obj.ops(1,:).*obj.ips(1,:))/obj.rin/obj.rout;
-            
-            % relative angle between starting point of inner arc respect to outer arc
-            if innerProduct > 0
-                alpha = abs(asin(outerProduct));
-            else
-                alpha = pi - abs(asin(outerProduct)); 
+            % Work in the angular frame of the outer starting ray.
+            D = obj.ipas(1)-obj.opas(1);
+            d = atan2(sin(D),cos(D));
+            L = obj.angle;
+            tol = obj.angleTol;
+            full = abs(d)<=tol;
+            if L-abs(d)<=tol
+                error('EMDLAB:arcAirGap:NoOverlap','The arcs have no resolved angular overlap.');
             end
-            
-            % mid radius
-            rmid = (obj.rin + obj.rout) / 2;
-            
-            if alpha < obj.gaeps
-                
-                % number of points on inner arc
-                Ntmp = ceil(rmid * obj.angle / obj.h0);
-                
-                if obj.ipas(1)<pi
-                    a1 = obj.ipas(1);
-                else
-                    a1 = -2*pi + obj.ipas(1);
-                end
-                
-                t = linspace(a1, obj.ipas(end), Ntmp)';
-                p = rmid * [cos(t), sin(t)];
-                
-                % indicies of critical points
-                index1 = 1;
-                index2 = obj.Nops;
-                index3 = obj.Nips + obj.Nops + Ntmp;
-                index4 = obj.Nips + obj.Nops;
-                index5 = obj.Nops + 1;
-                index6 = obj.Nips + obj.Nops + 1;
-                
-                % geometry faces
-                f = [index1:index2-1; index1+1:index2]';
-                f = [f; [index2,index3;index3,index4]];
-                f = [f; [index4:-1:index5+1; index4-1:-1:index5]'];
-                f = [f; [index5,index6;index6,index1]];
-                
-                % geometry constraint edges
-                ices = [index6:index3 - 1; index6 + 1:index3]';
-                
-            else
-                
-                % number of points on non-overlap arcs
-                NtmpSide = ceil(rmid * alpha / obj.h0);
-                if NtmpSide < 2, NtmpSide = 2; end
-                
-                % number of points on overlap arc
-                NtmpIn = ceil(rmid * (obj.angle - alpha) / obj.h0);
-                if NtmpIn < 2, NtmpIn = 2; end
-                
-                if outerProduct > 0
-                    
-                    if obj.opas(1)<pi
-                        oa1 = obj.opas(1);
-                    else
-                        oa1 = -2*pi + obj.opas(1);
-                    end
-                    
-                    if obj.ipas(1)<pi
-                        ia1 = obj.ipas(1);
-                    else
-                        ia1 = -2*pi + obj.ipas(1);
-                    end
-                
-                    % calculation of coordinates of points on mid arc
-                    t = linspace(oa1, ia1, NtmpSide);
-                    t = [t(1:end - 1), linspace(ia1, obj.opas(end), NtmpIn)];
-                    t = [t(1:end - 1), linspace(obj.opas(end), obj.ipas(end), NtmpSide)];
-                    p = rmid * [cos(t); sin(t)]';
-                    
-                    % indicies of critical points
-                    index1 = 1;
-                    index2 = obj.Nops;
-                    index3 = obj.Nips + obj.Nops + NtmpSide + NtmpIn - 1;
-                    index4 = obj.Nips + obj.Nops + 2*NtmpSide + NtmpIn - 2;
-                    index5 = obj.Nips + obj.Nops;
-                    index6 = obj.Nops + 1;
-                    index7 = obj.Nips + obj.Nops + NtmpSide;
-                    index8 = obj.Nips + obj.Nops + 1;
-                    
-                    % geometry faces
-                    f = [index1:index2-1; index1+1:index2]';
-                    f = [f; [index2,index3]];
-                    f = [f; [index3:index4-1; index3+1:index4]'];
-                    f = [f; [index4,index5]];
-                    f = [f; [index5:-1:index6+1; index5-1:-1:index6]'];
-                    f = [f; [index6,index7]];
-                    f = [f; [index7:-1:index8+1; index7-1:-1:index8]'];
-                    f = [f; [index8,index1]];
-                    
-                    % geometry constraint edges
-                    ices = [index7:index3 - 1; index7 + 1:index3]';
-                    
-                else
-                    
-                    if obj.opas(1)<pi
-                        oa1 = obj.opas(1);
-                    else
-                        oa1 = -2*pi + obj.opas(1);
-                    end
-                    
-                    if obj.ipas(1)<pi
-                        ia1 = obj.ipas(1);
-                    else
-                        ia1 = -2*pi + obj.ipas(1);
-                    end
-                
-                    % calculation of coordinates of points on mid arc
-                    t = linspace(ia1, oa1, NtmpSide);
-                    t = [t(1:end - 1), linspace(oa1, obj.ipas(end), NtmpIn)];
-                    t = [t(1:end - 1), linspace(obj.ipas(end), obj.opas(end), NtmpSide)];
-                    p = rmid * [cos(t); sin(t)]';
-                    
-                    % indicies of critical points
-                    index1 = 1;
-                    index2 = obj.Nops;
-                    index3 = obj.Nips + obj.Nops + 2*NtmpSide + NtmpIn - 2;
-                    index4 = obj.Nips + obj.Nops + NtmpSide + NtmpIn - 1;
-                    index5 = obj.Nips + obj.Nops;
-                    index6 = obj.Nops + 1;
-                    index7 = obj.Nips + obj.Nops + 1;
-                    index8 = obj.Nips + obj.Nops + NtmpSide;
-                    
-                    % geometry faces
-                    f = [index1:index2-1; index1+1:index2]';
-                    f = [f; [index2,index3]];
-                    f = [f; [index3:-1:index4+1; index3-1:-1:index4]'];
-                    f = [f; [index4,index5]];
-                    f = [f; [index5:-1:index6+1; index5-1:-1:index6]'];
-                    f = [f; [index6,index7]];
-                    f = [f; [index7:index8-1; index7+1:index8]'];
-                    f = [f; [index8,index1]];                    
-                    
-                    % geometry constraint edges
-                    ices = [index8:index4 - 1; index8 + 1:index4]';
-                    
-                end
-                
+            if L+abs(d)>=2*pi-tol
+                error('EMDLAB:arcAirGap:SplitOverlap','Two disjoint overlap intervals are unsupported.');
             end
-            
-            obj.m = emdlab_m2d_mm(f, [obj.ops; obj.ips; p], ices);
-            
+            n = obj.requestedNlayer;
+            if full
+                d = 0;
+            else
+                n = n+mod(n,2);
+            end
+            dr = (obj.rout-obj.rin)/n;
+            M = obj.segments;
+            ni = obj.Nips;
+            no = obj.Nops;
+            % Original boundary nodes always occupy the first two blocks.
+            nodes = zeros(ni+no+(n-1)*(M+1),2);
+            t = zeros(size(nodes,1),1);
+            nodes(1:ni,:) = obj.ips;
+            nodes(ni+(1:no),:) = obj.ops;
+            t(1:ni) = obj.ipas-obj.ipas(1)+d;
+            t(ni+(1:no)) = obj.opas-obj.opas(1);
+            inner = cell(n,1);
+            outer = cell(n,1);
+            inner{1} = 1:ni;
+            outer{n} = ni+(1:no);
+            for k = 1:n-1
+                if ~full && 2*k==n
+                    [phi,below,above] = obj.middleArc(d);
+                else
+                    start = d*double(2*k<n);
+                    phi = start+linspace(0,L,M+1);
+                    below = 1:M+1;
+                    above = below;
+                end
+                ids = ni+no+(k-1)*(M+1)+(1:M+1);
+                t(ids) = phi(:);
+                theta = obj.opas(1)+phi(:);
+                nodes(ids,:) = obj.center+(obj.rin+k*dr)*[cos(theta),sin(theta)];
+                outer{k} = ids(below);
+                inner{k+1} = ids(above);
+            end
+
+            % Join consecutive radii without inserting boundary vertices.
+            strips = cell(n,1);
+            for k = 1:n
+                strips{k} = obj.connect(inner{k},outer{k},t);
+            end
+            cl = vertcat(strips{:});
+            a = nodes(cl(:,2),:)-nodes(cl(:,1),:);
+            b = nodes(cl(:,3),:)-nodes(cl(:,1),:);
+            twiceArea = a(:,1).*b(:,2)-a(:,2).*b(:,1);
+            if any(~isfinite(twiceArea) | twiceArea<=0)
+                error('EMDLAB:arcAirGap:InvalidMesh', ...
+                    'Invalid triangle. Refine the arc boundary points or reduce the layer count.');
+            end
+            candidate = emdlab_m2d_tmz(cl,nodes);
+            obj.m = candidate;
+            obj.Nlayer = n;
+            obj.relativeAngle = d;
+            obj.overlapAngle = L-abs(d);
+            obj.isFullOverlap = full;
         end
-        
-        function obj = rotateInner(obj, alpha)
-            
-            alpha = rem(alpha, obj.angle);
-            if abs(alpha) < obj.gaeps, return; end
-            obj.ipas = obj.ipas + alpha;
-            obj.ips = ext_protate2(obj.ips, alpha, obj.center);
-            obj.updateMesh;
-            
+
+        function obj = rotateInner(obj,alpha,varargin)
+            obj.turn(alpha,true,varargin{:});
         end
-        
-        function obj = rotateOuter(obj, alpha)
-            
-            alpha = rem(alpha, obj.angle);
-            if abs(alpha) < obj.gaeps, return; end
-            obj.opas = obj.opas + alpha;
-            obj.ops = ext_protate2(obj.ops, alpha, obj.center);
-            obj.updateMesh;
-            
+        function obj = rotateOuter(obj,alpha,varargin)
+            obj.turn(alpha,false,varargin{:});
         end
-        
+        function rotate(obj,alpha,varargin)
+            obj.turn(alpha,strcmp(obj.movingBoundary,'inner'),varargin{:});
+        end
         function showArcs(obj)
-            
-            figure; 
-            hold on;
-            plot(obj.ips(:,1), obj.ips(:,2));
-            plot(obj.ops(:,1), obj.ops(:,2));
-            
+            figure;
+            plot(obj.ips(:,1),obj.ips(:,2),'.-',obj.ops(:,1),obj.ops(:,2),'.-');
+            axis equal;
+            legend('Inner','Outer');
         end
-        
     end
-    
+
+    methods (Access=private)
+        function r = radius(obj,P)
+            radii = vecnorm(P-obj.center,2,2);
+            r = mean(radii);
+            assert(max(abs(radii-r))<=obj.gleps,'Points must lie on a circle about the supplied center.');
+        end
+
+        function [P,t] = ordered(obj,P)
+            z = P-obj.center;
+            [t,idx] = sort(mod(atan2(z(:,2),z(:,1)),2*pi));
+            gaps = diff([t;t(1)+2*pi]);
+            [opening,j] = max(gaps);
+            assert(min(gaps)>obj.angleTol,'Repeated or unresolved angular samples.');
+            assert(nnz(abs(gaps-opening)<=obj.angleTol)==1, ...
+                'Ambiguous arc endpoints. Refine the arc or use the full-circle class.');
+            order = [j+1:numel(t),1:j];
+            P = P(idx(order),:);
+            t = [t(j+1:end);t(1:j)+2*pi];
+            t = t-2*pi*floor(t(1)/(2*pi));
+        end
+
+        function [phi,below,above] = middleArc(obj,d)
+            % Three consecutive intervals cover the two exposed ends
+            % and the common part. Only the common part joins both halves.
+            L = obj.angle;
+            ends = sort([0,d,L,L+d]);
+            M = obj.segments;
+            side = max(1,min(floor((M-1)/2),round(M*abs(d)/(L+abs(d)))));
+            cuts = [1,side+1,M-side+1,M+1];
+            phi = zeros(1,M+1);
+            for j = 1:3
+                ix = cuts(j):cuts(j+1);
+                phi(ix) = linspace(ends(j),ends(j+1),numel(ix));
+            end
+            left = 1:cuts(3);
+            right = cuts(2):M+1;
+            if d>0
+                below = right;
+                above = left;
+            else
+                below = left;
+                above = right;
+            end
+        end
+
+        function cl = connect(~,a,b,t)
+            % a is the smaller radius, b is the larger radius. Angular
+            % order is CCW. Prefer the shorter candidate diagonal.
+            na = numel(a); nb = numel(b);
+            cl = zeros(na+nb-2,3);
+            i = 1; j = 1;
+            for k = 1:size(cl,1)
+                if j==nb || (i<na && abs(t(a(i+1))-t(b(j)))<=abs(t(b(j+1))-t(a(i))))
+                    cl(k,:) = [a(i),b(j),a(i+1)];
+                    i = i+1;
+                else
+                    cl(k,:) = [a(i),b(j),b(j+1)];
+                    j = j+1;
+                end
+            end
+        end
+
+        function turn(obj,alpha,isInner,varargin)
+            validateattributes(alpha,{'numeric'},{'real','scalar','finite'});
+            if ~isempty(varargin)
+                c = varargin{1};
+                if numel(varargin)==2, c = [c varargin{2}]; end
+                validateattributes(c,{'numeric'},{'real','finite','numel',2});
+                assert(numel(varargin)<=2 && norm(c(:)-obj.center(:))<=obj.gleps, ...
+                    'Rotation must use the original arc center.');
+            end
+            oldI = obj.ips; oldO = obj.ops;
+            oldA = obj.ipas; oldB = obj.opas;
+            delta = rem(double(alpha),2*pi);
+            R = [cos(delta),sin(delta);-sin(delta),cos(delta)];
+            try
+                if isInner
+                    obj.ips = (oldI-obj.center)*R+obj.center;
+                    obj.ipas = oldA+delta;
+                else
+                    obj.ops = (oldO-obj.center)*R+obj.center;
+                    obj.opas = oldB+delta;
+                end
+                obj.updateMesh();
+            catch ME
+                obj.ips = oldI; obj.ops = oldO;
+                obj.ipas = oldA; obj.opas = oldB;
+                rethrow(ME);
+            end
+        end
+    end
 end

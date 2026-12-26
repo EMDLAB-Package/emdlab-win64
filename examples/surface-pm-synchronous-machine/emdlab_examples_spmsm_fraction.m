@@ -64,7 +64,7 @@ for mzName = ["rotor", "rap", "magnet1"]
 end
 
 % generate air gap mesh
-m.aux_addArcAirGap('ag',0,0,gv_ISD/2-gv_g,gv_ISD/2,2)
+m.aux_addArcAirGap('ag',0,0,gv_ISD/2-gv_g,gv_ISD/2,3)
 
 % getting an instance of solver object
 s = emdlab_solvers_ms2d_tl3_ihnl(m);
