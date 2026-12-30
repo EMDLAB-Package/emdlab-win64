@@ -35,7 +35,7 @@ gv_Kair = 0.45;
 gv_wry = [0.8 0.8 0.8];
 gv_dm = [0.8 0.8];
 gv_wm = [0.65 0.35 0.35];    % Fractions of the available half-pole span
-gv_wrribs = [1.2 1.0 0.8];   % Full radial rib widths, e.g. [1.2 0 0.8]
+gv_wrribs = [0.5 0.5 0.5];   % Full radial rib widths, e.g. [1.2 0 0.8]
 gv_wtrib = 0.6;
 assert(gv_Ns==36 && gv_p==4,'The winding below is for 36 slots and 4 poles.');
 assert(numel(gv_wry)==gv_Nfb && numel(gv_dm)==gv_Nfb-1);

@@ -53,7 +53,7 @@ classdef emdlab_m2d_tmdb < handle & emdlab_g2d_constants & matlab.mixin.Copyable
                 mzName = obj.getDefaultMeshZoneName;
                 mzptr = varargin{1};
 
-            % you can pass an <emdlab_m2d_tmz> mesh zone with specified name
+                % you can pass an <emdlab_m2d_tmz> mesh zone with specified name
             elseif nargin == 3
 
                 mzName = obj.checkMeshZoneNonExistence(varargin{1});
@@ -151,7 +151,7 @@ classdef emdlab_m2d_tmdb < handle & emdlab_g2d_constants & matlab.mixin.Copyable
             for i = 1:obj.Nmzs
                 obj.mzs.(mzNames{i}).l2g = ic(nindex + 1:nindex + ...
                     obj.mzs.(mzNames{i}).Nn);
-                nindex = nindex + obj.mzs.(mzNames{i}).Nn;        
+                nindex = nindex + obj.mzs.(mzNames{i}).Nn;
             end
 
             obj.setdata;
@@ -236,7 +236,7 @@ classdef emdlab_m2d_tmdb < handle & emdlab_g2d_constants & matlab.mixin.Copyable
             % JIT is a [4 x Ne] matrix [J11;J21;J12;J22]
             [obj.JIT, obj.gea] = emdlab_m2d_tl3_evalJIT(obj.cl(:,1:3), obj.nodes);
 
-            
+
             if mzFlag
 
                 mzNames = fieldnames(obj.mzs);
@@ -932,13 +932,13 @@ classdef emdlab_m2d_tmdb < handle & emdlab_g2d_constants & matlab.mixin.Copyable
             obj.uEdges = obj.uEdges ./ vecnorm(obj.uEdges, 2, 2);
             obj.nEdges = [obj.uEdges(:,2), -obj.uEdges(:,1)];
 
-            % edge element relationships             
+            % edge element relationships
             obj.nbs = zeros(obj.Ne,3); % initialize nbs matrix
             obj.edges = [obj.edges, zeros(size(obj.edges, 1), 6)];
             emdlab_m2d_tmdbc_evalee(obj.edges, obj.elements, obj.nbs);
 
             % calculate ij * ie properties
-%             obj.uij_x = 
+            %             obj.uij_x =
 
             % find boundary edges
             obj.bedges = bitor(obj.edges(:,3) == 0, obj.edges(:,4) == 0);
@@ -1043,7 +1043,7 @@ classdef emdlab_m2d_tmdb < handle & emdlab_g2d_constants & matlab.mixin.Copyable
             end
 
         end
-            
+
         %% Tools: some operations on mesh zones
         function joinMeshZones(obj, nmzName, varargin)
 
@@ -1131,7 +1131,7 @@ classdef emdlab_m2d_tmdb < handle & emdlab_g2d_constants & matlab.mixin.Copyable
             fprintf('Minimum Quality = %f\n', min(y));
             fprintf('Maximum Quality = %f\n', max(y));
             fprintf('Average Quality = %f\n', mean(y));
-            
+
 
         end
 
@@ -1514,7 +1514,7 @@ classdef emdlab_m2d_tmdb < handle & emdlab_g2d_constants & matlab.mixin.Copyable
         %% Named Selections
         % edges
         function name = checkEdgeNamedSelectionExistence(obj, name)
-            
+
             name = erase(name, ' ');
             if ~isfield(obj.edgeNamedSelections, name)
                 error('Specified edge named selection does not exist.');
@@ -1523,7 +1523,7 @@ classdef emdlab_m2d_tmdb < handle & emdlab_g2d_constants & matlab.mixin.Copyable
         end
 
         function name = checkEdgeNamedSelectionNonExistence(obj, name)
-            
+
             name = erase(name, ' ');
             if isfield(obj.edgeNamedSelections, name)
                 error('Specified edge named selection already exist.');
@@ -1543,7 +1543,7 @@ classdef emdlab_m2d_tmdb < handle & emdlab_g2d_constants & matlab.mixin.Copyable
             obj.edgeNamedSelections.('none') = setdiff(...
                 obj.edgeNamedSelections.('none'), ...
                 obj.edgeNamedSelections.(name));
-            
+
         end
 
         %% import and export
@@ -2100,7 +2100,7 @@ classdef emdlab_m2d_tmdb < handle & emdlab_g2d_constants & matlab.mixin.Copyable
                 obj.joinMeshZones(newName, newNames(2*i-1:2*i));
             end
         end
-        
+
         % operation sequence: copy mirrorX -> copy rotate
         function varargout = aux_cmxcr(obj, mzName, varargin)
 
@@ -2353,7 +2353,7 @@ classdef emdlab_m2d_tmdb < handle & emdlab_g2d_constants & matlab.mixin.Copyable
 
             % set defaults
             if nargin<9, Nlayers = 1; end
-            
+
             % generate global mesh to find unique indices
             obj.ggmesh;
             kr = obj.getfbnioc([xci,yci],ri);
@@ -2369,7 +2369,7 @@ classdef emdlab_m2d_tmdb < handle & emdlab_g2d_constants & matlab.mixin.Copyable
             obj.setMeshZoneColor(mzName,0,255,255);
 
             if nargout == 1, varargout{1} = agm; end
-            
+
         end
 
         function varargout = aux_addCircularAirGapInterface(obj, mzName, xci, yci, ri, xco, yco, ro, Nlayers, movingBoundary, type)
@@ -2399,37 +2399,158 @@ classdef emdlab_m2d_tmdb < handle & emdlab_g2d_constants & matlab.mixin.Copyable
             obj.mzs.(mzName).props.interfaceType = type;
 
             if nargout == 1, varargout{1} = agm; end
-            
+
         end
 
-        function varargout = aux_addCircularAirGapSlidingInterface(obj, mzName, xci, yci, ri, xco, yco, ro, Nlayers, movingBoundary, type)
+        % Add a full circular sliding air-gap interface
+        function varargout = aux_addCircularAirGapSlidingInterface( ...
+                obj, mzName, xc, yc, ri, ro, Nlayers, movingBoundary)
 
-            % set defaults
-            if nargin<9, Nlayers = 1; end
-            if nargin<10, movingBoundary = 'inner'; end
-            if nargin<11, type = 'remesh1'; end
+            % Creates a concentric circular air gap consisting of two independent
+            % triangular mesh zones separated by a circular sliding interface.
+            %
+            % The inner and outer mesh zones retain their original connectivity
+            % during rotation. Relative motion is represented by the angular
+            % displacement between the two sliding boundaries.
+            %
+            % Input arguments
+            %   mzName          Base name of the sliding air-gap interface.
+            %   xc              X-coordinate of the common center of rotation.
+            %   yc              Y-coordinate of the common center of rotation.
+            %   ri              Inner radius of the air gap.
+            %   ro              Outer radius of the air gap.
+            %   Nlayers         Total number of radial mesh layers (default 2).
+            %   movingBoundary  Moving side of the air gap.
+            %                   'inner' for inner-rotor machines (default).
+            %                   'outer' for outer-rotor machines.
+            %
+            % Output arguments
+            %   agm             Handle to the circular sliding air-gap object.
+            %
+            % Generated mesh zones
+            %   <mzName>_inner  Inner portion of the circular air gap.
+            %   <mzName>_outer  Outer portion of the circular air gap.
+            %
+            % All geometric parameters must use the mesh database length unit.
+            %
+            % Example
+            %   agm = m.aux_addCircularAirGapSlidingInterface( ...
+            %       'ag', 0, 0, 36.5, 37, 4, 'inner');
 
-            % generate global mesh to find unique indices
+            % Check the number of input and output arguments
+            narginchk(6, 8);
+            nargoutchk(0, 1);
+
+            % Set default input arguments
+            if nargin < 7, Nlayers = 2; end
+            if nargin < 8, movingBoundary = 'inner'; end
+
+            % Validate the common center coordinates
+            validateattributes(xc, {'numeric'}, ...
+                {'scalar', 'real', 'finite'}, mfilename, 'xc');
+
+            validateattributes(yc, {'numeric'}, ...
+                {'scalar', 'real', 'finite'}, mfilename, 'yc');
+
+            % Validate the inner and outer radii
+            validateattributes(ri, {'numeric'}, ...
+                {'scalar', 'real', 'finite', 'positive'}, mfilename, 'ri');
+
+            validateattributes(ro, {'numeric'}, ...
+                {'scalar', 'real', 'finite', 'positive'}, mfilename, 'ro');
+
+            if ro <= ri
+                error('The outer radius must be greater than the inner radius.');
+            end
+
+            % Validate the total number of radial mesh layers
+            validateattributes(Nlayers, {'numeric'}, ...
+                {'scalar', 'real', 'finite', 'integer', 'positive'}, ...
+                mfilename, 'Nlayers');
+
+            % Validate the interface name
+            mzName = convertStringsToChars(mzName);
+
+            if ~ischar(mzName) || ~isrow(mzName) || ~isvarname(mzName)
+                error('The interface name must be a valid MATLAB identifier.');
+            end
+
+            % Define the common center of the concentric boundaries
+            center = [double(xc), double(yc)];
+
+            % Generate unique names for the two air-gap mesh zones
+            mzNameInner = [mzName, '_inner'];
+            mzNameOuter = [mzName, '_outer'];
+
+            if ~isvarname(mzNameInner) || ~isvarname(mzNameOuter)
+                error('The generated air-gap mesh zone names are too long.');
+            end
+
+            % Check the availability of the interface and mesh zone names
+            if isfield(obj.imzs, mzName) || isfield(obj.mzs, mzName)
+                error('The specified interface name is already in use.');
+            end
+
+            obj.checkMeshZoneNonExistence(mzNameInner);
+            obj.checkMeshZoneNonExistence(mzNameOuter);
+
+            % Generate the global mesh to identify the free boundary nodes
             obj.ggmesh;
-            kr = obj.getfbnioc([xci,yci],ri);
-            ks = obj.getfbnioc([xco,yco],ro);
-            rps = obj.nodes(kr,:);
-            sps = obj.nodes(ks,:);
 
-            % getting a moving contact object
-            agm = emdlab_mcs_circularAirGap([xci,yci], rps, [xco,yco], sps, Nlayers, movingBoundary);
+            % Identify the nodes located on the inner and outer circles
+            ki = obj.getfbnioc(center, ri);
+            ko = obj.getfbnioc(center, ro);
 
-            % adding air gap to mesh zones
-            obj.addmz(mzName, agm.m);
-            obj.setMeshZoneColor(mzName,0,255,255);
+            % Check the availability of the circular boundary nodes
+            if numel(ki) < 3
+                error('Insufficient boundary nodes on the inner circle.');
+            end
 
-            % add to interface mesh zones
+            if numel(ko) < 3
+                error('Insufficient boundary nodes on the outer circle.');
+            end
+
+            % Extract the coordinates of the physical air-gap boundaries
+            ips = obj.nodes(ki, :);
+            ops = obj.nodes(ko, :);
+
+            % Create the circular sliding air-gap object.
+            % Both mesh zones are generated in their reference positions.
+            agm = emdlab_mcs_circularAirGapSliding( ...
+                center, ips, ops, Nlayers, movingBoundary);
+
+            % Add the inner and outer air-gap meshes as independent mesh zones
+            obj.addmz(mzNameInner, agm.m1);
+            obj.addmz(mzNameOuter, agm.m2);
+
+            % Assign the standard air color to both mesh zones
+            obj.setMeshZoneColor(mzNameInner, 0, 255, 255);
+            obj.setMeshZoneColor(mzNameOuter, 0, 255, 255);
+
+            % Register the common sliding interface object
             obj.imzs.(mzName) = agm;
-            obj.mzs.(mzName).props.isInterface = true;
-            obj.mzs.(mzName).props.interfaceType = type;
 
-            if nargout == 1, varargout{1} = agm; end
-            
+            % Define the interface properties of the inner mesh zone
+            mzptr = obj.mzs.(mzNameInner);
+
+            mzptr.props.isInterface = true;
+            mzptr.props.interfaceType = 'sliding';
+            mzptr.props.interfaceName = mzName;
+            mzptr.props.interfaceSide = 'inner';
+
+            % Define the interface properties of the outer mesh zone
+            mzptr = obj.mzs.(mzNameOuter);
+
+            mzptr.props.isInterface = true;
+            mzptr.props.interfaceType = 'sliding';
+            mzptr.props.interfaceName = mzName;
+            mzptr.props.interfaceSide = 'outer';
+
+            % Return the sliding air-gap object if requested
+            if nargout == 1
+                varargout{1} = agm;
+            end
+
         end
 
         function varargout = aux_addArcAirGap(obj, name, xc, yc, ri, ro, Nlayers)
@@ -2442,7 +2563,7 @@ classdef emdlab_m2d_tmdb < handle & emdlab_g2d_constants & matlab.mixin.Copyable
 
             % getting a moving contact object
             agm = emdlab_mcs_arcAirGap([xc,yc], rps, sps, Nlayers);
-            
+
             % adding air gap to mesh zones
             obj.addmz(name, agm.m);
             obj.setMeshZoneColor(name,0,255,255);
@@ -2465,7 +2586,7 @@ classdef emdlab_m2d_tmdb < handle & emdlab_g2d_constants & matlab.mixin.Copyable
 
             % getting a moving contact object
             agm = emdlab_mcs_arcAirGapNew1([xc,yc], rps, sps, Nlayers, movingBoundary);
-            
+
             % adding air gap to mesh zones
             obj.addmz(mzName, agm.m);
             obj.setMeshZoneColor(mzName,0,255,255);
@@ -2486,7 +2607,7 @@ classdef emdlab_m2d_tmdb < handle & emdlab_g2d_constants & matlab.mixin.Copyable
             % normal vector of the middle line
             nx = -uy;
             ny = ux;
-            
+
             % generate global mesh to find unique indices
             obj.ggmesh;
             k_left = obj.getfbniol_p0u([x0,y0] - (gap/2)* [nx,ny],[ux,uy]);
@@ -2502,7 +2623,7 @@ classdef emdlab_m2d_tmdb < handle & emdlab_g2d_constants & matlab.mixin.Copyable
             obj.setMeshZoneColor(mzName,0,255,255);
 
             if nargout == 1, varargout{1} = agm; end
-            
+
         end
 
         function aux_addSlidingCircularAirGapInterface(obj, ri, ro, tol)
@@ -2691,7 +2812,7 @@ classdef emdlab_m2d_tmdb < handle & emdlab_g2d_constants & matlab.mixin.Copyable
                     elseif isvector(varargin{i})
                         for j = 1:numel(varargin{i})
                             mzName = strrep(varargin{i}(j), ' ', '');
-                        ti = bitor(ti, obj.ezi(:, obj.mzs.(mzName).zi));
+                            ti = bitor(ti, obj.ezi(:, obj.mzs.(mzName).zi));
                         end
                     else
                         error('Wrong input type.');

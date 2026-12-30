@@ -8,6 +8,6 @@ elseif nargin == 3
     dt = delaunayTriangulation(v, [f; ces]);
 end
 
-mz = emdlab_m2d_tmz(dt.ConnectivityList(ext_dpoly2d(dt.incenter,f,v)<-1e-6,:), dt.Points);
+mz = emdlab_m2d_tmz(dt.ConnectivityList(emdlab_mex_dpoly2d(dt.incenter,f,v)<-1e-6,:), dt.Points);
 
 end
