@@ -63,36 +63,54 @@ classdef emdlab_solvers_ts2d_tn < handle
         %% Constructor and Destructor
         function obj = emdlab_solvers_ts2d_tn(m)
 
-            % mesh pointer
-            if isa(m, 'emdlab_m2d_qmdb')
-                obj.meshType = 'qm';
-                obj.NR = 4;
-            elseif isa(m, 'emdlab_m2d_tmdb')
-                obj.meshType = 'tm';
-                obj.NR = 3;
-                m.evalJIT;
-            elseif isa(m, 'emdlab_m2d_qtmdb')
-                obj.meshType = 'qtm';
-            else
-                error('Mesh class must be <emdlab_m2d_qmdb> or <emdlab_m2d_qmdb> or <emdlab_m2d_qtmdb>');
+            % identify mesh type
+            switch class(m)
+
+                case 'emdlab_m2d_tmdb'
+                    obj.meshType = 'tm';
+                    obj.NR = 3;
+                    m.evalJIT;
+
+                case 'emdlab_m2d_qmdb'
+                    obj.meshType = 'qm';
+                    obj.NR = 4;
+
+                case 'emdlab_m2d_qtmdb'
+                    obj.meshType = 'qtm';
+                    obj.NR = 4;
+
+                otherwise
+                    error('EMDLAB:TS2D:InvalidMesh', ...
+                        ['Mesh must be an instance of emdlab_m2d_tmdb, ', ...
+                        'emdlab_m2d_qmdb or emdlab_m2d_qtmdb.']);
+
             end
+
+            % generate global mesh
             m.ggmesh;
             obj.m = m;
 
-            % set default properties of mesh zones
+            % initialize physical units
+            obj.units = emdlab_phy_units;
+
+            % initialize mesh zone properties
             for mzName = obj.m.getMeshZoneNames
                 obj.setdp(mzName);
             end
 
-            % default values
-            obj.depth = 1;
-            obj.units = emdlab_phy_units;
+            % default solver settings
+            obj.solverSettings.relativeError = 1e-3;
+            obj.solverSettings.maxIteration = 200;
 
         end
 
         function delete(obj)
-            delete(obj.m);
-            delete(obj.units);
+
+            % delete internally created objects
+            if ~isempty(obj.units) && isvalid(obj.units)
+                delete(obj.units);
+            end
+
         end
 
         %% Unit Manager
@@ -143,143 +161,231 @@ classdef emdlab_solvers_ts2d_tn < handle
 
         function assignElementData(obj)
 
-            % check states
-            if obj.isElementDataAssigned, return; end
+            % check solver state
+            if obj.isElementDataAssigned
+                return;
+            end
 
-            % allocation of memory
-            obj.edata.ThermalConductivity = zeros(3, obj.m.Ne);
+            % allocate memory
+            obj.edata.ThermalConductivity = zeros(3,obj.m.Ne);
+            obj.edata.ux = zeros(obj.m.Ne,2);
+            obj.edata.uy = zeros(obj.m.Ne,2);
 
-            % getting mesh zones
-            mzNames = obj.m.getMeshZoneNames;
-
-            % check if all materials are linear
+            % initialize material flags
             obj.edata.areAllTemperatureIndependent = true;
-            obj.edata.areAllIsotropic = true;
             obj.edata.areAllHomogeneous = true;
+            obj.edata.areAllIsotropic = true;
 
             % loop over mesh zones
-            for i = 1:obj.m.Nmzs
+            for mzName = obj.m.getMeshZoneNames
 
-                % get pointer to mesh zone
-                mzptr = obj.m.mzs.(mzNames{i});
+                % mesh zone pointer
+                mz = obj.m.mzs.(mzName);
 
-                % assigning thermal conductivities
-                if obj.m.mts.(mzptr.material).ThermalConductivity.isTemperatureDependent 
-                    if obj.m.mts.(mzptr.material).ThermalConductivity.isIsotropic
-                        obj.edata.ThermalConductivity(:,obj.m.ezi(:, mzptr.zi)) = obj.m.mts.(mzptr.material).ThermalConductivity.value;
+                % thermal conductivity pointer
+                k = obj.m.mts.(mz.material).ThermalConductivity;
+
+                % element indices
+                idx = obj.m.ezi(:,mz.zi);
+
+                % material coordinate system
+                cs = obj.m.cs.(mz.orientation);
+
+                % assign element orientation
+                obj.edata.ux(idx,:) = repmat(cs.ux(1:2),mz.Ne,1);
+                obj.edata.uy(idx,:) = repmat(cs.uy(1:2),mz.Ne,1);
+
+                % update material flags
+                if k.isTemperatureDependent
+                    obj.edata.areAllTemperatureIndependent = false;
+                end
+
+                if ~k.isHomogeneous
+                    obj.edata.areAllHomogeneous = false;
+                end
+
+                if ~k.isIsotropic
+                    obj.edata.areAllIsotropic = false;
+                end
+
+                % assign thermal conductivity
+                if ~k.isTemperatureDependent
+
+                    if k.isHomogeneous
+
+                        if k.isIsotropic
+
+                            % Case 1: Temperature-independent, homogeneous, isotropic
+                            obj.edata.ThermalConductivity(:,idx) = k.value;
+
+                        else
+
+                            % Case 2: Temperature-independent, homogeneous, anisotropic
+                            obj.edata.ThermalConductivity(1,idx) = k.value(1);
+                            obj.edata.ThermalConductivity(2,idx) = k.value(2);
+                            obj.edata.ThermalConductivity(3,idx) = k.value(3);
+
+                        end
+
                     else
-                        obj.edata.ThermalConductivity(:,obj.m.ezi(:, mzptr.zi)) = obj.m.mts.(mzptr.material).ThermalConductivity.value(:);
+
+                        if k.isIsotropic
+
+                            % Case 3: Temperature-independent, non-homogeneous, isotropic
+                            error('Case 3 is not implemented yet.');
+
+                        else
+
+                            % Case 4: Temperature-independent, non-homogeneous, anisotropic
+                            error('Case 4 is not implemented yet.');
+
+                        end
+
                     end
+
                 else
-                    if obj.m.mts.(mzptr.material).ThermalConductivity.isIsotropic
-                        obj.edata.ThermalConductivity(:,obj.m.ezi(:, mzptr.zi)) = obj.m.mts.(mzptr.material).ThermalConductivity.value;
+
+                    if k.isHomogeneous
+
+                        if k.isIsotropic
+
+                            % Case 5: Temperature-dependent, homogeneous, isotropic
+                            error('Case 5 is not implemented yet.');
+
+                        else
+
+                            % Case 6: Temperature-dependent, homogeneous, anisotropic
+                            error('Case 6 is not implemented yet.');
+
+                        end
+
                     else
-                        obj.edata.ThermalConductivity(1,obj.m.ezi(:, mzptr.zi)) = obj.m.mts.(mzptr.material).ThermalConductivity.value(1);
-                        obj.edata.ThermalConductivity(2,obj.m.ezi(:, mzptr.zi)) = obj.m.mts.(mzptr.material).ThermalConductivity.value(2);
-                        obj.edata.ThermalConductivity(3,obj.m.ezi(:, mzptr.zi)) = obj.m.mts.(mzptr.material).ThermalConductivity.value(3);
-                        obj.edata.areAllIsotropic = false;
+
+                        if k.isIsotropic
+
+                            % Case 7: Temperature-dependent, non-homogeneous, isotropic
+                            error('Case 7 is not implemented yet.');
+
+                        else
+
+                            % Case 8: Temperature-dependent, non-homogeneous, anisotropic
+                            error('Case 8 is not implemented yet.');
+
+                        end
+
                     end
+
                 end
 
             end
 
-            % change states
+            % update solver state
             obj.isElementDataAssigned = true;
 
         end
 
         function solve(obj)
 
+            % initialize solver state
+            obj.isResultsValid = false;
+
+            % initialize solver history
+            obj.solverHistory = struct();
+            obj.solverHistory.relativeError = [];
+
+            % initialize results
+            obj.results = struct();
+
             % assign element data
             obj.assignElementData;
 
-            % calculate resistances
-            resistances = zeros(obj.m.Ne,obj.NR);
-            z = obj.getDepth;
+            % initialize thermal resistances
+            resistances = inf(obj.m.Ne,obj.NR);
 
-            % loop over mesh zones
-            mzNames = obj.m.getMeshZoneNames;
-            ux = zeros(obj.m.Ne,3);
-            uy = zeros(obj.m.Ne,3);            
-            for mz = mzNames
-                mzptr = obj.m.mzs.(mz);                
-                ux(obj.m.ezi(:,mzptr.zi),:) = repmat(obj.m.cs.(mzptr.orientation).ux,mzptr.Ne,1);
-                uy(obj.m.ezi(:,mzptr.zi),:) = repmat(obj.m.cs.(mzptr.orientation).uy,mzptr.Ne,1);
-            end
+            % problem depth in meters
+            z = obj.getDepth;
 
             % store source term due to anisotropy
             obj.kxySV = zeros(obj.m.Ne,obj.NR);
 
-            % element centers
+            % calculate element centers
             elementCenter = obj.m.getCenterOfElements;
+
+            % calculate edge centers
             edgeCenter = obj.m.getCenterOfEdges;
+
+            % initialize element modifiers
             elm = zeros(obj.m.Ne,obj.NR);
 
             % loop over elements to calculate resistances of each element
             for i = 1:obj.m.Ne
 
+                % thermal conductivity
                 kx = obj.edata.ThermalConductivity(1,i);
                 ky = obj.edata.ThermalConductivity(2,i);
 
+                % material orientation
+                ux = obj.edata.ux(i,:);
+                uy = obj.edata.uy(i,:);
+
+                % element center
+                Ci = elementCenter(i,:);
+
+                % loop over element edges
                 for j = 1:obj.NR
 
-%                     % direction vector from cell center i to cell center j
-%                     if obj.m.nbs(i,j)
-%                         uij = elementCenter(obj.m.nbs(i,j), :) - elementCenter(i,:);
-%                         uij = uij / norm(uij);
-%                         die = edgeCenter(abs(obj.m.elements(i,j)),:) - elementCenter(i,:);
-%                         die = abs(die * obj.m.nEdges(abs(obj.m.elements(i,j)),:)');
-%                     else
-%                         uij = edgeCenter(abs(obj.m.elements(i,j)),:) - elementCenter(i,:);
-%                         uij = uij / norm(uij);
-%                         die = edgeCenter(abs(obj.m.elements(i,j)),:) - elementCenter(i,:);
-%                         die = abs(die * obj.m.nEdges(abs(obj.m.elements(i,j)),:)');
-%                     end   
+                    % edge index
+                    edge = abs(obj.m.elements(i,j));
 
-edge = abs(obj.m.elements(i,j));
+                    % skip unused edges in mixed meshes
+                    if edge == 0
+                        continue;
+                    end
 
-if obj.m.nbs(i,j)
+                    % edge center and normal vector
+                    F = edgeCenter(edge,:);
+                    n = obj.m.nEdges(edge,:);
 
-    nb = obj.m.nbs(i,j);
+                    % neighboring element index
+                    nb = obj.m.nbs(i,j);
 
-    Ci = elementCenter(i,:);
-    Cj = elementCenter(nb,:);
-    F  = edgeCenter(edge,:);
-    n  = obj.m.nEdges(edge,:);
+                    if nb
 
-    % direction from cell i to cell j
-    d = Cj - Ci;
-    uij = d / norm(d);
+                        % internal edge
+                        Cj = elementCenter(nb,:);
 
-    % intersection of center-center line with face
-    t = dot(F - Ci, n) / dot(d, n);
-    P = Ci + t * d;
+                        % direction between element centers
+                        d = Cj - Ci;
+                        uij = d / norm(d);
 
-    % distance from cell center i to intersection point
-    die = norm(P - Ci);
+                        % element modifier
+                        elm(i,j) = abs(dot(uij,n));
 
-else
+                        % distance from element center to interface
+                        die = abs(dot(F-Ci,n)) / elm(i,j);
 
-    Ci = elementCenter(i,:);
-    F  = edgeCenter(edge,:);
+                    else
 
-    d = F - Ci;
-    die = norm(d);
-    uij = d / die;
+                        % boundary edge
+                        d = F - Ci;
+                        die = norm(d);
+                        uij = d / die;
 
-end
-                    
+                        % element modifier
+                        elm(i,j) = abs(dot(uij,n));
 
-                    kij = kx * (ux(i,1:2) * uij').^2 + ky * (uy(i,1:2) * uij').^2;
-                    obj.kxySV(i,j) = (kx-ky) * (ux(i,1:2) * uij') * (uy(i,1:2) * uij');
+                    end
 
-                    elm(i,j) = abs(uij * obj.m.nEdges(abs(obj.m.elements(i,j)),:)');
+                    % directional thermal conductivity
+                    kij = kx * dot(ux,uij)^2 + ky * dot(uy,uij)^2;
 
-                    % calculation of conductances
-                    resistances(i,j) = die/(kij*z*obj.m.el(i,j) * elm(i,j));
+                    % anisotropic cross-conduction coefficient
+                    obj.kxySV(i,j) = (kx-ky) * dot(ux,uij) * dot(uy,uij);
+
+                    % calculate thermal resistance
+                    resistances(i,j) = die/(kij*z*obj.m.el(i,j)*elm(i,j));
 
                 end
-
 
             end
 
@@ -288,184 +394,325 @@ end
 
             % apply excitation conditions
             exNames = obj.getExcitationNames;
+
+            % loop over excitations
             for i = 1:numel(exNames)
 
+                % excitation pointer
                 exptr = obj.excitations.(exNames(i));
+
+                % apply excitation based on its type
                 switch exptr.type
+
                     case 'fixed-temperature'
-                        [value, sourceVector] = applyFixedTemperatureBC(obj, exptr.idx, value, sourceVector, resistances, exptr.value);
+
+                        % apply fixed temperature boundary condition
+                        [value, sourceVector] = applyFixedTemperatureBC(obj, ...
+                            exptr.idx, value, sourceVector, resistances, ...
+                            exptr.value);
+
                     case 'convection'
-                        [value, sourceVector] = applyConvectionBC(obj, exptr.idx, value, sourceVector, resistances, exptr.Tinf, exptr.hValue);
+
+                        % apply convection boundary condition
+                        [value, sourceVector] = applyConvectionBC(obj, ...
+                            exptr.idx, value, sourceVector, resistances, ...
+                            exptr.Tinf, exptr.hValue);
+
                     case 'radiation'
-                        [value, sourceVector] = applyConvectionBC(obj, exptr.idx, value, sourceVector, resistances, exptr.Tinf, exptr.hValue);
+
+                        % radiation boundary condition
+                        error('Radiation boundary condition is not implemented yet.');
+
                     case 'heat-flux'
-                        sourceVector = applyHeatFluxBC(obj, exptr.idx, sourceVector, exptr.value);
+
+                        % apply heat flux boundary condition
+                        sourceVector = applyHeatFluxBC(obj, ...
+                            exptr.idx, sourceVector, exptr.value);
+
                     case 'internal-heat-source'
-                        sourceVector = applyIHG(obj, exptr.mzName, sourceVector, exptr.value);
+
+                        % apply internal heat generation
+                        sourceVector = applyIHG(obj, ...
+                            exptr.mzName, sourceVector, exptr.value);
+
                 end
 
             end
 
-            % apply contacts
+            % apply thermal contact conditions
             cNames = obj.getContactsNames;
+
+            % loop over thermal contacts
             for i = 1:numel(cNames)
-                value = obj.applyContact(obj.contacts.(cNames(i)).idx, value, obj.contacts.(cNames(i)).hValue);
+
+                % contact pointer
+                cptr = obj.contacts.(cNames(i));
+
+                % apply thermal contact resistance
+                value = obj.applyContact(cptr.idx, value, cptr.hValue);
+
             end
 
-            % construct global matrices and solve
-            G_maxtrix = sparse(indexI, indexJ, value);
-            obj.results.T = G_maxtrix\sourceVector;
+            % construct global thermal conductance matrix
+            G_maxtrix = sparse(indexI, indexJ, value, obj.m.Ne, obj.m.Ne);
+
+            % solve for element temperatures
+            obj.results.T = G_maxtrix \ sourceVector;
+
+            % evaluate nodal temperatures
             obj.evalTn;
-            
-            obj.solverHistory.relativeError = [];
 
-            if ~obj.edata.areAllTemperatureIndependent || ~obj.edata.areAllIsotropic || ~obj.edata.areAllHomogeneous
+            % iterative solution for anisotropic materials
+            if ~obj.edata.areAllIsotropic
 
-                releativeError = 1e-3;
-                maxIteration = 200;
+                % initialize iteration parameters
                 iter = 0;
                 err = inf;
-                
-                % iterative loop for solver
-                while iter<maxIteration && err>releativeError
 
+                % factorize global conductance matrix
+                G_decomposition = decomposition(G_maxtrix);
+
+                % iterative solution
+                while iter < obj.solverSettings.maxIteration && ...
+                        err > obj.solverSettings.relativeError
+
+                    % initialize updated source vector
                     sourceVectorU = sourceVector;
 
-                    % handle anisotropy
-                    if ~obj.edata.areAllIsotropic
-                        for i = 1:obj.m.Ne
-                            Tij = obj.results.Tn(obj.m.cl(i,[1:obj.NR,1]));
-                            for j = 1:obj.NR
-                                if ~obj.m.bedges(abs(obj.m.elements(i,j)))
-                                    sourceVectorU(i) = sourceVectorU(i) + z * ...
-                                        obj.kxySV(i,j) * (Tij(j) - Tij(j+1)) * elm(i,j);
-                                end
-                            end
+                    % loop over elements
+                    for i = 1:obj.m.Ne
+
+                        % skip isotropic elements
+                        if obj.edata.ThermalConductivity(1,i) == ...
+                                obj.edata.ThermalConductivity(2,i)
+                            continue;
                         end
+
+                        % get nodal temperatures in counterclockwise order
+                        Tij = obj.results.Tn(obj.m.cl(i,[1:obj.NR,1]));
+
+                        % loop over element edges
+                        for j = 1:obj.NR
+
+                            % edge index
+                            edge = abs(obj.m.elements(i,j));
+
+                            % apply anisotropic correction to internal edges
+                            if ~obj.m.bedges(edge)
+
+                                sourceVectorU(i) = sourceVectorU(i) + ...
+                                    z * obj.kxySV(i,j) * ...
+                                    (Tij(j) - Tij(j+1)) * elm(i,j);
+
+                            end
+
+                        end
+
                     end
 
+                    % store previous element temperatures
                     Told = obj.results.T;
 
-                    % solver iteration
-                    obj.results.T = G_maxtrix\sourceVectorU;
+                    % solve for updated element temperatures
+                    obj.results.T = G_decomposition \ sourceVectorU;
+
+                    % evaluate updated nodal temperatures
                     obj.evalTn;
 
+                    % update iteration counter
                     iter = iter + 1;
-                    err = norm(obj.results.T-Told,2)/norm(obj.results.T,2);
+
+                    % calculate relative error
+                    err = norm(obj.results.T-Told,2) / ...
+                        max(norm(obj.results.T,2),eps);
+
+                    % check numerical stability
+                    if ~isfinite(err)
+                        error('Non-finite relative error detected during iteration.');
+                    end
+
+                    % store convergence history
                     obj.solverHistory.relativeError(end+1) = err;
 
-                    fprintf('Iteration #%03d, Relative Error = %.2e\n', iter, err);
+                    % display convergence information
+                    if obj.monitorResiduals
+                        fprintf('Iteration #%03d, Relative Error = %.2e\n', ...
+                            iter,err);
+                    end
 
+                end
+
+                % check convergence
+                if err > obj.solverSettings.relativeError
+                    warning('Solver did not converge after %d iterations.', ...
+                        obj.solverSettings.maxIteration);
                 end
 
             end
 
-            % calculate cross heat at edges
+            % number of edges
             Nedges = size(obj.m.edges,1);
+
+            % initialize heat flow through edges
             obj.results.qe = zeros(Nedges,1);
+
+            % loop over edges
             for k = 1:Nedges
-                if ~obj.m.bedges(k)
-                    % index of left element
-                    i = obj.m.edges(k,5);
-                    % index of right element
-                    j = obj.m.edges(k,7);
-                    % net heat passing k-th internal edge
-                    obj.results.qe(k) = (obj.results.T(j) - obj.results.T(i)) * G_maxtrix(i,j);
+
+                % skip boundary edges
+                if obj.m.bedges(k)
+                    continue;
                 end
+
+                % index of left element
+                i = obj.m.edges(k,5);
+
+                % index of right element
+                j = obj.m.edges(k,7);
+
+                % calculate net heat flow through internal edge [W]
+                obj.results.qe(k) = (obj.results.T(j) - ...
+                    obj.results.T(i)) * G_maxtrix(i,j);
+
             end
 
+            % calculate heat flow through boundary edges
             for k = 1:numel(exNames)
 
+                % excitation pointer
                 exptr = obj.excitations.(exNames(k));
-                switch exptr.type
-                    
-                    case 'fixed-temperature'
-                        if isa(exptr.value, 'function_handle')
-                                Tb = exptr.value(edgeCenter(exptr.idx,1),edgeCenter(exptr.idx,2));
-                            else
-                                Tb = exptr.value*ones(length(exptr.idx),1);
-                        end
 
-                        j = 0;
-                        for i = exptr.idx(:)'
-                            j = j+1;
+                % skip internal heat generation
+                if strcmp(exptr.type,'internal-heat-source')
+                    continue;
+                end
 
-                            if obj.m.edges(i,4)
-                                obj.results.qe(i) = (Tb(j) - obj.results.T(obj.m.edges(i,7))) / ...
-                                    resistances(obj.m.edges(i,7), obj.m.edges(i,8));
+                % loop over boundary edges
+                for i = exptr.idx(:)'
+
+                    % identify adjacent element and heat flow direction
+                    if obj.m.edges(i,4)
+
+                        % right element
+                        eIndex = obj.m.edges(i,7);
+                        j = obj.m.edges(i,8);
+                        s = 1;
+
+                    else
+
+                        % left element
+                        eIndex = obj.m.edges(i,5);
+                        j = obj.m.edges(i,6);
+                        s = -1;
+
+                    end
+
+                    % boundary surface area [m^2]
+                    A = z * obj.m.edgeLength(i) * obj.units.k_length;
+
+                    % calculate heat flow based on boundary condition
+                    switch exptr.type
+
+                        case 'fixed-temperature'
+
+                            % evaluate boundary temperature
+                            if isa(exptr.value,'function_handle')
+                                Tb = exptr.value(edgeCenter(i,1),edgeCenter(i,2));
                             else
-                                obj.results.qe(i) = (obj.results.T(obj.m.edges(i,5)) - Tb(j)) / ...
-                                    resistances(obj.m.edges(i,5), obj.m.edges(i,6));
+                                Tb = exptr.value;
                             end
-                        end
 
-                    case 'convection'
-                        if isa(exptr.hValue, 'function_handle')
-                                hValue = exptr.hValue(edgeCenter(exptr.idx,1),edgeCenter(exptr.idx,2));
+                            % calculate heat flow [W]
+                            obj.results.qe(i) = s * ...
+                                (Tb - obj.results.T(eIndex)) / ...
+                                resistances(eIndex,j);
+
+                        case 'convection'
+
+                            % evaluate convection coefficient
+                            if isa(exptr.hValue,'function_handle')
+                                hValue = exptr.hValue(edgeCenter(i,1),edgeCenter(i,2));
                             else
-                                hValue = exptr.hValue*ones(length(exptr.idx),1);
-                        end
-
-                        j = 0;
-                        for i = exptr.idx(:)'
-                            j = j+1;
-
-                            if obj.m.edges(i,4)
-                                obj.results.qe(i) = (exptr.Tinf - obj.results.T(obj.m.edges(i,7))) / ...
-                                    (resistances(obj.m.edges(i,7), obj.m.edges(i,8)) + 1/(hValue(j)*z*obj.m.edgeLength(i)*obj.units.k_length));
-                            else
-                                obj.results.qe(i) = (obj.results.T(obj.m.edges(i,5)) - exptr.Tinf) / ...
-                                    (resistances(obj.m.edges(i,5), obj.m.edges(i,6)) + 1/(hValue(j)*z*obj.m.edgeLength(i)*obj.units.k_length));
+                                hValue = exptr.hValue;
                             end
-                        end
 
-                    case 'radiation'
-                        [value, sourceVector] = applyConvectionBC(obj, exptr.idx, value, sourceVector, resistances, exptr.Tinf, exptr.hValue);
-                    
-                    case 'heat-flux'
-                        if isa(exptr.value, 'function_handle')
-                            qValue = exptr.value(edgeCenter(exptr.idx,1),edgeCenter(exptr.idx,2));
-                        else
-                            qValue = exptr.value*ones(length(exptr.idx),1);
-                        end
+                            % calculate heat flow [W]
+                            obj.results.qe(i) = s * ...
+                                (exptr.Tinf - obj.results.T(eIndex)) / ...
+                                (resistances(eIndex,j) + 1/(hValue*A));
 
-                        j = 0;
-                        for i = exptr.idx(:)'
-                            j = j+1;
+                        case 'radiation'
 
-                            if obj.m.edges(i,4)
-                                obj.results.qe(i) = qValue(j)*z*obj.m.edgeLength(i)*obj.units.k_length;
+                            % radiation boundary condition
+                            error('Radiation boundary condition is not implemented yet.');
+
+                        case 'heat-flux'
+
+                            % evaluate boundary heat flux
+                            if isa(exptr.value,'function_handle')
+                                qValue = exptr.value(edgeCenter(i,1),edgeCenter(i,2));
                             else
-                                obj.results.qe(i) = -qValue(j)*z*obj.m.edgeLength(i)*obj.units.k_length;
+                                qValue = exptr.value;
                             end
-                        end
+
+                            % calculate heat flow [W]
+                            obj.results.qe(i) = s * qValue * A;
+
+                    end
 
                 end
 
             end
+
+            obj.isResultsValid = false;
 
         end
 
         function y = calculateNetHeatCrossingBoundaryEdges(obj, idx)
+
+            % initialize net heat flow [W]
             y = 0;
+
+            % loop over boundary edges
             for i = idx(:)'
+
+                % determine heat flow direction
                 if obj.m.edges(i,4)
                     y = y + obj.results.qe(i);
                 else
                     y = y - obj.results.qe(i);
                 end
+
             end
+
         end
 
         function y = calculateNetHeatCrossingContact(obj, cName)
+
+            % check contact existence
+            cName = obj.checkContactExistence(cName);
+
+            % contact edge indices
+            idx = obj.contacts.(cName).idx;
+
+            % first mesh zone index
+            zi = obj.m.mzs.(obj.contacts.(cName).mz1Name).zi;
+
+            % initialize net heat flow [W]
             y = 0;
+
+            % loop over contact edges
             for i = idx(:)'
-                if obj.m.edges(i,4)
+
+                % determine heat flow direction
+                if obj.m.edges(i,3) == zi
                     y = y + obj.results.qe(i);
                 else
                     y = y - obj.results.qe(i);
                 end
+
             end
+
         end
 
         function evalTn(obj)
@@ -490,22 +737,22 @@ end
 
             obj.results.Tn = obj.results.Tn ./ denum;
 
-%             % apply excitation conditions
-%             exNames = obj.getExcitationNames;
-%             for i = 1:numel(exNames)
-%                 exptr = obj.excitations.(exNames(i));
-%                 if strcmpi(exptr.type,'fixed-temperature')
-%                     for j = reshape(exptr.idx, 1, [])
-%                         if isa(exptr.value, 'function_handle')
-%                             pts = obj.m.nodes(obj.m.edges(j,1:2),:);
-%                             obj.results.Tn(obj.m.edges(j,1)) = exptr.value(pts(1,1),pts(1,2));
-%                             obj.results.Tn(obj.m.edges(j,2)) = exptr.value(pts(2,1),pts(2,2));
-%                         else
-%                             obj.results.Tn(obj.m.edges(j,1:2)) = exptr.value;
-%                         end
-%                     end                     
-%                 end
-%             end          
+            %             % apply excitation conditions
+            %             exNames = obj.getExcitationNames;
+            %             for i = 1:numel(exNames)
+            %                 exptr = obj.excitations.(exNames(i));
+            %                 if strcmpi(exptr.type,'fixed-temperature')
+            %                     for j = reshape(exptr.idx, 1, [])
+            %                         if isa(exptr.value, 'function_handle')
+            %                             pts = obj.m.nodes(obj.m.edges(j,1:2),:);
+            %                             obj.results.Tn(obj.m.edges(j,1)) = exptr.value(pts(1,1),pts(1,2));
+            %                             obj.results.Tn(obj.m.edges(j,2)) = exptr.value(pts(2,1),pts(2,2));
+            %                         else
+            %                             obj.results.Tn(obj.m.edges(j,1:2)) = exptr.value;
+            %                         end
+            %                     end
+            %                 end
+            %             end
 
         end
 
@@ -514,8 +761,8 @@ end
             gea_tmp = repmat(obj.m.gea,obj.NR,1);
             index = obj.m.cl';
             obj.results.Tsmooth = full(diag(sparse(index, index, repmat(obj.results.T',obj.NR,1) .* gea_tmp)) ./ ...
-            diag(sparse(index, index, gea_tmp)));
-            
+                diag(sparse(index, index, gea_tmp)));
+
             % apply excitation conditions
             exNames = obj.getExcitationNames;
             for i = 1:numel(exNames)
@@ -529,9 +776,9 @@ end
                         else
                             obj.results.Tsmooth(obj.m.edges(j,1:2)) = exptr.value;
                         end
-                    end                     
+                    end
                 end
-            end            
+            end
 
         end
 
@@ -600,7 +847,7 @@ end
             mzName = obj.m.checkMeshZoneExistence(mzName);
             obj.excitations.(exName).type = 'internal-heat-source';
             obj.excitations.(exName).mzName = mzName;
-            
+
             z = obj.getDepth;
             um = obj.units.k_length;
             Area = sum(obj.m.gea(obj.m.ezi(:,obj.m.mzs.(mzName).zi))) * um^2;
@@ -655,7 +902,7 @@ end
             cb.FontName = 'Verdana';
             cb.FontSize = 12;
             cb.Label.String = 'Average Temperature [C]';
-            climits = clim; 
+            climits = clim;
             cb.Ticks = fix(linspace(climits(1), climits(2), 10)*100)/100;
             cb.Ticks(1) = cb.Ticks(1) + 0.01;
 
@@ -688,7 +935,7 @@ end
             cb.FontName = 'Verdana';
             cb.FontSize = 12;
             cb.Label.String = 'Average Temperature [C]';
-            climits = clim; 
+            climits = clim;
             cb.Ticks = fix(linspace(climits(1), climits(2), 10)*100)/100;
             cb.Ticks(1) = cb.Ticks(1) + 0.01;
 
@@ -717,7 +964,7 @@ end
             cb.FontName = 'Verdana';
             cb.FontSize = 12;
             cb.Label.String = 'Temperature [C]';
-            climits = clim; 
+            climits = clim;
             cb.Ticks = fix(linspace(climits(1), climits(2), 10)*100)/100;
             cb.Ticks(1) = cb.Ticks(1) + 0.01;
 
@@ -751,7 +998,7 @@ end
             cb.FontSize = 12;
             cb.Label.String = 'Temperature [C]';
             clim([min(obj.results.Tn(obj.m.mzs.(mzName).l2g)), max(obj.results.Tn(obj.m.mzs.(mzName).l2g))]);
-            climits = clim; 
+            climits = clim;
             cb.Ticks = fix(linspace(climits(1), climits(2), 10)*100)/100;
             cb.Ticks(1) = cb.Ticks(1) + 0.01;
 
@@ -780,7 +1027,7 @@ end
             cb.FontName = 'Verdana';
             cb.FontSize = 12;
             cb.Label.String = 'Temperature [C]';
-            climits = clim; 
+            climits = clim;
             cb.Ticks = fix(linspace(climits(1), climits(2), 10)*100)/100;
             cb.Ticks(1) = cb.Ticks(1) + 0.01;
 
@@ -825,96 +1072,160 @@ end
             obj.m.showEdges(idx);
 
         end
-        
+
         function varargout = plotThermalNetwork(obj, varargin)
 
+            % create figure and axes
             [f,ax] = emdlab_flib_fax(varargin{:});
 
+            % get mesh zone names
             mzNames = obj.m.getMeshZoneNames;
-            ecolor = zeros(obj.m.Ne, 3);
 
+            % initialize element colors
+            ecolor = zeros(obj.m.Ne,3);
+
+            % assign element colors
             for i = 1:obj.m.Nmzs
+
+                % mesh zone pointer
                 mzptr = obj.m.mzs.(mzNames{i});
-                ecolor(obj.m.ezi(:, i), 1) = mzptr.color(1);
-                ecolor(obj.m.ezi(:, i), 2) = mzptr.color(2);
-                ecolor(obj.m.ezi(:, i), 3) = mzptr.color(3);
+
+                % element indices
+                idx = obj.m.ezi(:,mzptr.zi);
+
+                % assign mesh zone color
+                ecolor(idx,1) = mzptr.color(1);
+                ecolor(idx,2) = mzptr.color(2);
+                ecolor(idx,3) = mzptr.color(3);
+
             end
 
-            pts = [obj.m.getCenterOfElements; obj.m.getCenterOfEdges];
-            cl1_tmp = repmat(1:obj.m.Ne,obj.NR,1);
-            cl2_tmp = abs(obj.m.elements(:,1:obj.NR))' + obj.m.Ne;
-            cl3_tmp = [cl1_tmp(:),cl2_tmp(:)];
+            % get element and edge centers
+            elementCenter = obj.m.getCenterOfElements;
+            edgeCenter = obj.m.getCenterOfEdges;
 
-            patch('Faces', obj.m.cl(:, 1:obj.NR), 'Vertices', obj.m.nodes, ...
-                'FaceColor', 'flat', 'FaceVertexCData', ecolor, ...
-                'FaceAlpha', 1, 'EdgeColor', 'k', 'linewidth', 1, 'parent', ax);
+            % calculate thermal network interface points
+            for i = 1:size(obj.m.edges,1)
 
-            P = pts;
-
-            cl = cl3_tmp;
-
-            Xall = [];
-            Yall = [];
-
-            for e = 1:size(cl,1)
-                i = cl(e,1);
-                j = cl(e,2);
-
-                p1 = P(i,:);
-                p2 = P(j,:);
-
-                d = p2 - p1;
-                L = norm(d);
-                if L == 0
-                    continue
+                % skip boundary edges
+                if obj.m.bedges(i)
+                    continue;
                 end
 
-                ex = d / L;
-                ey = [-ex(2), ex(1)];
+                % neighboring element centers
+                Ci = elementCenter(obj.m.edges(i,5),:);
+                Cj = elementCenter(obj.m.edges(i,7),:);
 
-                leadFrac = 0.15;
-                leadLen  = leadFrac * L;
-                amp      = 0.08 * L;
-                nzig     = 6;
+                % edge center and normal vector
+                F = edgeCenter(i,:);
+                n = obj.m.nEdges(i,:);
 
-                xzig = linspace(leadLen, L-leadLen, 2*nzig+1);
-                yzig = zeros(size(xzig));
-                yzig(2:2:end-1) = amp;
-                yzig(3:2:end-1) = -amp;
+                % direction between element centers
+                d = Cj - Ci;
 
-                xloc = [0, leadLen, xzig, L];
-                yloc = [0, 0,       yzig, 0];
+                % intersection with the edge line
+                if abs(dot(d,n)) > eps*norm(d)
+                    t = dot(F-Ci,n)/dot(d,n);
+                    edgeCenter(i,:) = Ci + t*d;
+                end
 
-                pts = p1 + xloc.'*ex + yloc.'*ey;
-
-                Xall = [Xall; pts(:,1); NaN];
-                Yall = [Yall; pts(:,2); NaN];
             end
 
-            
-            patch(Xall, Yall, 'w', ...
-                'EdgeColor', 'b', ...
-                'FaceColor', 'none', ...
-                'LineWidth', 0.5);
+            % construct thermal network points
+            P = [elementCenter; edgeCenter];
 
-%             plot(P(:,1), P(:,2), 'ro', 'MarkerFaceColor', 'r');
-%             text(P(:,1), P(:,2), compose(' %d',1:size(P,1)));
+            % construct thermal network connectivity
+            cl1_tmp = repmat(1:obj.m.Ne,obj.NR,1);
+            cl2_tmp = abs(obj.m.elements(:,1:obj.NR))';
 
+            % exclude unused edges in mixed meshes
+            idx = cl2_tmp(:) ~= 0;
 
-%             patch('Faces', cl3_tmp, 'Vertices', pts, ...
-%                 'FaceColor', 'none', 'EdgeColor', 'b', 'parent', ax);
+            cl = [cl1_tmp(idx),cl2_tmp(idx)+obj.m.Ne];
 
-            zoom on;
-            axis(ax, 'off');
-            axis(ax, 'equal');
-            set(ax, 'clipping', 'off');
+            % prepare element connectivity
+            cl3_tmp = double(obj.m.cl(:,1:obj.NR));
+            cl3_tmp(cl3_tmp == 0) = NaN;
 
-            if nargout == 1, varargout{1} = f;
-            elseif nargout == 2, varargout{1} = f; varargout{2} = ax;
-            elseif nargout > 1, error('Too many output argument.');
+            % plot mesh elements
+            patch('Faces',cl3_tmp, ...
+                'Vertices',obj.m.nodes, ...
+                'FaceColor','flat', ...
+                'FaceVertexCData',ecolor, ...
+                'FaceAlpha',1, ...
+                'EdgeColor','k', ...
+                'LineWidth',1, ...
+                'Parent',ax);
+
+            % thermal resistor graphical parameters
+            leadFrac = 0.15;
+            amp = 0.08;
+            nzig = 6;
+
+            % normalized zigzag coordinates
+            xzig = linspace(leadFrac,1-leadFrac,2*nzig+1);
+            yzig = zeros(size(xzig));
+
+            yzig(2:2:end-1) = amp;
+            yzig(3:2:end-1) = -amp;
+
+            % normalized resistor coordinates
+            xloc = [0,xzig,1];
+            yloc = [0,yzig,0];
+
+            % get start and end points of resistors
+            p1 = P(cl(:,1),:);
+            p2 = P(cl(:,2),:);
+
+            % calculate direction vectors
+            d = p2 - p1;
+
+            % calculate resistor lengths
+            L = sqrt(sum(d.^2,2));
+
+            % exclude zero-length resistors
+            idx = L > 0;
+
+            p1 = p1(idx,:);
+            d = d(idx,:);
+
+            % transform local resistor coordinates to global coordinates
+            Xall = p1(:,1) + d(:,1)*xloc - d(:,2)*yloc;
+            Yall = p1(:,2) + d(:,2)*xloc + d(:,1)*yloc;
+
+            % separate individual resistors
+            Xall(:,end+1) = NaN;
+            Yall(:,end+1) = NaN;
+
+            % reshape coordinates into column vectors
+            Xall = reshape(Xall.',[],1);
+            Yall = reshape(Yall.',[],1);
+
+            % plot thermal resistors
+            line('XData',Xall, ...
+                'YData',Yall, ...
+                'Color','b', ...
+                'LineWidth',0.5, ...
+                'Parent',ax);
+
+            % configure axes
+            zoom(f,'on');
+            axis(ax,'off');
+            axis(ax,'equal');
+            set(ax,'Clipping','off');
+
+            % return figure and axes handles
+            if nargout == 1
+                varargout{1} = f;
+            elseif nargout == 2
+                varargout{1} = f;
+                varargout{2} = ax;
+            elseif nargout > 2
+                error('Too many output arguments.');
             end
 
         end
+
     end
 
     methods (Access=private)
@@ -988,7 +1299,7 @@ end
                         Rp(j) = inf;
                         indexJ(i,j+1) = i;
                     end
-                    
+
                 end
 
                 indexJ(i,1) = i;

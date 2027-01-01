@@ -2599,6 +2599,71 @@ classdef emdlab_m2d_tmdb < handle & emdlab_g2d_constants & matlab.mixin.Copyable
 
         end
 
+        
+
+        function varargout = aux_addArcAirGapInterfaceSliding(obj, mzName, xc, yc, ri, ro, Nlayers, movingBoundary, s)
+% EMDLAB | Electrical Machines Design Laboratory
+        % Add a sliding air gap between two concentric sector boundaries.
+        %
+        % Insert this function in the methods block of the triangular mesh database.
+        %
+        %   agm = M.aux_addArcAirGapInterfaceSliding('ag',0,0,40,41,2,'inner',-1);
+        %
+        % mzName is the interface key. The two mesh zones use the suffixes
+        % _inner and _outer, independent of which boundary rotates.
+        % xc, yc are the common center. ri and ro are the inner and outer radii.
+        % Nlayers is the total radial layer count. Odd requests round up.
+        % movingBoundary selects 'inner' or 'outer'. The final optional argument
+        % is +1 for periodic sectors and -1 for anti-periodic sectors.
+        %
+        % The parent mesh must preserve independent IDs on the two contact rows.
+        % After numbering, call agm.setGlobalNodeIDs(innerIDs,outerIDs) using
+        % the two complete zone maps in their respective local node orders.
+            % Set defaults for a two-layer periodic sector with an inner rotor.
+            if nargin<7, Nlayers = 2; end
+            if nargin<8, movingBoundary = 'inner'; end
+            if nargin<9, s = 1; end
+            nargoutchk(0,1);
+
+            % Check both zone names before modifying the mesh database.
+            mzName = convertStringsToChars(mzName);
+            assert(ischar(mzName) && isrow(mzName) && isvarname(mzName), ...
+                'Supply a valid MATLAB identifier for the interface name.');
+            iName = [mzName '_inner'];
+            oName = [mzName '_outer'];
+            assert(isvarname(iName) && isvarname(oName),'Interface name is too long.');
+            assert(~isfield(obj.imzs,mzName) && ~isfield(obj.mzs,mzName) && ...
+                ~isfield(obj.mzs,iName) && ~isfield(obj.mzs,oName), ...
+                'The interface name or one of its mesh zones already exists.');
+
+            % Extract the two free arcs before adding either half of the gap.
+            obj.ggmesh;
+            ki = obj.getfbnioc([xc,yc],ri);
+            ko = obj.getfbnioc([xc,yc],ro);
+            ips = obj.nodes(ki,:);
+            ops = obj.nodes(ko,:);
+
+            % Construct the two meshes and their common interpolation operator.
+            agm = emdlab_mcs_arcAirGapInterfaceSliding([xc,yc],ips,ops, ...
+                Nlayers,movingBoundary,s);
+
+            % Add the inner and outer halves as independent mesh zones.
+            obj.addmz(iName,agm.imesh);
+            obj.addmz(oName,agm.omesh);
+            obj.setMeshZoneColor(iName,0,255,255);
+            obj.setMeshZoneColor(oName,0,255,255);
+
+            % Register the contact once so a rotation is applied only once.
+            obj.imzs.(mzName) = agm;
+            obj.mzs.(iName).props.isInterface = true;
+            obj.mzs.(oName).props.isInterface = true;
+
+            % Optionally return the same handle stored in the interface database.
+            if nargout == 1, varargout{1} = agm; end
+
+        end
+
+
         function varargout = aux_addLineAirGap(obj, mzName, x0, y0, ux, uy, gap, Nlayers)
 
             % set defaults

@@ -30,7 +30,7 @@ gv_Hc = -922100;
 g = emdlab_g2d_db;
 
 % mesh density function
-f_mesh = @(r) interp1([gv_Dsh/2,gv_ISD/2-gv_dm-gv_g,gv_ISD/2,gv_OSD/2], [4,1,gv_g,3], r, 'linear','extrap');
+f_mesh = @(r) interp1([gv_Dsh/2,gv_ISD/2-gv_dm-gv_g,gv_ISD/2,gv_OSD/2], [3,1,gv_g/2,3], r, 'linear','extrap');
 
 % add geometry from library
 emdlab_g2d_lib_tc3(g, gv_ISD, gv_OSD, gv_Ns, gv_wst, gv_dss, gv_bs0, gv_hs0, gv_tta, 'stator', 'sc', 'sap');
@@ -38,7 +38,7 @@ emdlab_g2d_lib_rm_spm1(g, gv_Dsh, gv_ISD-2*gv_g, gv_p, gv_dm, gv_embrace, 'rotor
 
 % set mesh density function
 g.setMeshLengthByRadialFunction(f_mesh);
-m = g.generateMesh('mm');
+m = g.generateMesh('mg0');
 
 % add materials
 m.addMaterial('m330', emdlab_mlib_es_M330_35A);
@@ -58,7 +58,7 @@ m.aux_cmxjcr('sc',gv_Ns)
 m.aux_cmxjcr('magnet',gv_p)
 
 % generate air gap mesh
-m.aux_addCircularAirGapInterface('ag',0,0,gv_ISD/2-gv_g,0,0,gv_ISD/2,3, 'inner')
+m.aux_addCircularAirGapInterface('ag',0,0,gv_ISD/2-gv_g,0,0,gv_ISD/2,4, 'inner')
 
 % getting an instance of solver object
 s = emdlab_solvers_mt2d_tl3_ihnlwm(m);

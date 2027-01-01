@@ -1,34 +1,48 @@
-function emdlab_g2d_lib_rm_pmasynrm1(g,ID,OD,p,Kair,g_wry,g_dm,g_wm,wrribs,wtrib,name1,name2,name3)
-% EMDLAB | Inner-rotor permanent-magnet-assisted SynRM
-% Create one half-pole with rectangular magnets and fluid flux barriers.
-% Run without inputs to display the four-layer example. The supplied
-% database is modified in place. All loops, including holes, are CCW.
+% EMDLAB: Electrical Machines Design Laboratory
+% Rotor geometry template:
+% inner-rotor permanent-magnet-assisted synchronous reluctance motor
+% (PMaSynRM) with rectangular magnets and fluid flux barriers
 %
-% ID, OD   Shaft and rotor outside diameters in mm
-% p        Total number of poles (even)
-% Kair     Fraction of radial build allocated to magnet/barrier bands
-%          before inserting the iron ribs, not the final void area ratio
-% g_wry    N consecutive iron width ratios, w(i+1)/w(i)
-% g_dm     N-1 consecutive magnet thickness ratios, dm(i+1)/dm(i)
-%          Use [] for a single layer
-% g_wm     N width fractions in (0,1), or a common scalar. Each fraction
-%          uses the available distance from the rib to the limiting
-%          pole side or tip circle, measured parallel to the y-axis.
-%          Actual widths must strictly decrease from shaft to rim.
-%          For target widths W in mm, use g_wm = W./(limit-y0).
-% wrribs   N nonnegative full rib widths [mm], or a common scalar.
-%          Zero opens that pocket to the x-axis. Use 0 for all layers.
-%          Example for four layers: [1.2 0 0.9 0] from shaft to rim.
-% wtrib    Tangential iron thickness at the rim in mm
-% name1    Iron face name, e.g. 'rotor'
-% name2    Magnet prefix, e.g. 'magnet' gives magnet1, magnet2, ...
-% name3    Air pocket prefix, e.g. 'fb' gives fb1, fb2, ...
+% The template generates one half of a rotor pole. All loops,
+% including hole loops, have counterclockwise orientation.
 %
-% Width ordering applies to the magnet span in each half-pole. For
-% zero rib width the two mirrored halves touch, with combined span 2*wm.
-% Assign materials and magnetization separately.
+% Input parameters:
+%   g       : 2D geometry database
+%   ID      : Shaft diameter [mm]
+%   OD      : Rotor outer diameter [mm]
+%   p       : Total number of poles (even)
+%   Kair    : Fraction of radial build allocated to magnet/barrier bands
+%             before inserting iron ribs (not the final void area ratio)
+%   g_wry   : N consecutive iron width ratios, w(i+1)/w(i)
+%   g_dm    : N-1 consecutive magnet thickness ratios, dm(i+1)/dm(i)
+%             Use [] for a single layer
+%   g_wm    : N magnet width fractions in (0,1), or a common scalar
+%             Each fraction uses the available distance from the rib
+%             to the limiting pole side or tip circle, parallel to y
+%   wrribs  : N full radial rib widths [mm], or a common scalar
+%             Zero opens the corresponding pocket to the symmetry axis
+%   wtrib   : Tangential iron rib thickness at the rotor rim [mm]
+%   name1   : Rotor iron face name
+%   name2   : Permanent magnet face name prefix
+%   name3   : Flux barrier face name prefix
+%
+% N is the number of flux barrier layers. Actual magnet widths must
+% strictly decrease from shaft to rim. For target widths W in mm,
+% use g_wm = W./(limit-y0).
+%
+% For zero radial rib width, mirrored magnets touch at the symmetry
+% axis, with combined span 2*wm.
+%
+% Run without inputs to visualize the default four-layer geometry.
+% With inputs, the supplied geometry database is modified in place.
+% Materials and magnetization must be assigned separately.
 
-debugMode = nargin==0;
+function emdlab_g2d_lib_rm_pmasynrm1(g,ID,OD,p,Kair,g_wry,g_dm,g_wm,wrribs,wtrib,name1,name2,name3)
+
+% detect debug mode
+debugMode = nargin == 0;
+
+% default arguments for debug mode
 if debugMode
     g = emdlab_g2d_db;
     ID = 24;
@@ -43,8 +57,11 @@ if debugMode
     name1 = 'rotor';
     name2 = 'magnet';
     name3 = 'fb';
-else
-    narginchk(13,13);
+end
+
+% check number of input arguments
+if ~debugMode && nargin ~= 13
+    error('Invalid number of input arguments.');
 end
 
 %% Validate dimensions and face names before adding geometry
@@ -221,7 +238,9 @@ else
     g.addFace(ironName,outer);
 end
 g.setFaceColor(ironName,190,196,205);
+% visualize geometry in debug mode
 if debugMode
+    close all;
     g.setMeshMaxLength(h/2);
     g.showSketch;
     g.showFaces;

@@ -39,7 +39,7 @@ f_mesh = @(r) interp1([gv_Dsh/2,gv_ISD/2-gv_dm-gv_g,gv_ISD/2,gv_OSD/2], [4,0.5,0
 g.setMeshLengthByRadialFunction(f_mesh);
 
 % mesh generation
-m = g.generateMesh('mm');
+m = g.generateMesh('mg0');
 
 % add materials
 m.addMaterial('m330', emdlab_mlib_es_M330_35A);

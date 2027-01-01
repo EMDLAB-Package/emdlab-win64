@@ -1,10 +1,16 @@
-function emdlab_g2d_lib_rm_pmasynrm2(g,ID,OD,p,Kair,g_wry,g_dm,g_wm,wrribs,wtrib,name1,name2,name3)
-% EMDLAB | Inner-rotor permanent-magnet-assisted SynRM
-% Create one half-pole with one central magnet per layer after mirroring.
+% EMDLAB: Electrical Machines Design Laboratory
+% Rotor geometry template:
+% inner-rotor permanent-magnet-assisted synchronous reluctance motor
+% (PMaSynRM) with central rectangular magnets and fluid flux barriers
+%
+% The template generates one half of a rotor pole with one central
+% magnet per layer after mirroring.
 % Each magnet end is separated from its fluid air pocket by an iron rib.
 % Run without inputs to display the four-layer example. The supplied
 % database is modified in place. All loops, including holes, are CCW.
 %
+% Input parameters:
+% g        2D geometry database
 % ID, OD   Shaft and rotor outside diameters in mm
 % p        Total number of poles (even)
 % Kair     Fraction of radial build allocated to magnet/barrier bands
@@ -27,8 +33,13 @@ function emdlab_g2d_lib_rm_pmasynrm2(g,ID,OD,p,Kair,g_wry,g_dm,g_wm,wrribs,wtrib
 % produces two equal side ribs. Both ribs belong to the rotor iron.
 % Assign materials and magnetization separately.
 
-debugMode = nargin==0;
+function emdlab_g2d_lib_rm_pmasynrm2(g,ID,OD,p,Kair,g_wry,g_dm,g_wm,wrribs,wtrib,name1,name2,name3)
+
+% detect debug mode
+debugMode = nargin == 0;
+% default arguments for debug mode
 if debugMode
+
     g = emdlab_g2d_db;
     ID = 24;
     OD = 74;
@@ -42,8 +53,12 @@ if debugMode
     name1 = 'rotor';
     name2 = 'magnet';
     name3 = 'fb';
-else
-    narginchk(13,13);
+
+end
+
+% check number of input arguments
+if ~debugMode && nargin ~= 13
+    error('Invalid number of input arguments.');
 end
 
 %% Validate dimensions and face names before adding geometry
@@ -210,10 +225,15 @@ shaft = g.addArc(o,v1,v4,1);
 outer = g.addLoop([axisEdges{:}],lastLink,rim,side,-shaft);
 g.addFace(ironName,outer,holes);
 g.setFaceColor(ironName,190,196,205);
+% visualize geometry in debug mode
 if debugMode
+
+    close all;
+
     g.setMeshMaxLength(h/2);
     g.showSketch;
     g.showFaces;
+
 end
 end
 
